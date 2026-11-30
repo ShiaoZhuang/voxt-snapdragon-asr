@@ -377,7 +377,7 @@
          llama_init = common_init_from_params(params_base);
 
          model_tgt = llama_init->model();
-@@ -2051,6 +2135,41 @@ private:
+@@ -2051,6 +2135,42 @@ private:
          // the per-request limit takes priority over the global one
          slot.n_predict_max = task.params.n_predict != -1 ? task.params.n_predict : params_base.n_predict;
 
@@ -405,7 +405,8 @@
 +            // that was populated from the exact Target features at those positions.
 +            const bool kv_supported = ctx_tgt_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_PART &&
 +                    llama_model_n_swa(model_tgt) == 0 && (!ctx_dft ||
-+                    (ctx_dft_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_PART && llama_model_n_swa(model_dft) == 0));
++                    (ctx_dft_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_PART && llama_model_n_swa(model_dft) == 0 &&
++                     llama_model_dflash_variant(model_dft) == LLAMA_DFLASH_VARIANT_DFLASH));
 +            if (preview && voxt_target_kv_enabled() && kv_supported) {
 +                const auto start_us = ggml_time_us();
 +                const bool complete = task.tokens.identify_asr_windows(slot.mctx);
@@ -419,7 +420,7 @@
          slot.task = std::make_unique<const server_task>(std::move(task));
 
          if (slot.task->type == SERVER_TASK_TYPE_TTS) {
-@@ -2207,7 +2326,17 @@ private:
+@@ -2207,7 +2327,17 @@ private:
              }
          }
 
@@ -438,7 +439,7 @@
              slot.stop           = STOP_TYPE_EOS;
              slot.has_next_token = false;
 
-@@ -3879,9 +4008,20 @@ private:
+@@ -3879,9 +4009,20 @@ private:
 
          // generate the actual drafts (if any)
          if (!drafting.empty()) {
@@ -459,7 +460,7 @@
          }
 
          // make checkpoints if needed
-@@ -4264,6 +4404,9 @@ private:
+@@ -4264,6 +4405,9 @@ private:
                              SLT_WRN(slot, "n_past was set to %d\n", n_past);
                          }
 
@@ -469,7 +470,7 @@
                          slot.stats.n_prompt_cached    = n_past;
                          slot.stats.n_prompt_processed = 0;
 
-@@ -4375,9 +4518,11 @@ private:
+@@ -4375,9 +4519,11 @@ private:
                          // encode on the worker thread, so we can still handle metrics tasks
                          size_t n_tokens_out = 0;
                          int32_t res = 0;
@@ -482,7 +483,7 @@
 
                          if (res != 0) {
                              SLT_ERR(slot, "failed to process mtmd chunk, res = %d\n", res);
-@@ -4588,9 +4733,11 @@ private:
+@@ -4588,9 +4734,11 @@ private:
              if (!embd) {
                  // encode on the worker thread, so we can still handle metrics tasks
                  int32_t res = 0;
@@ -495,7 +496,7 @@
                  embd = res == 0 ? mtmd_batch_get_output_embd(slot.mbatch.get(), chunk.get()) : nullptr;
              }
 
-@@ -4644,11 +4791,50 @@ private:
+@@ -4644,11 +4792,50 @@ private:
 
          // yield to the queue, so we can still handle metrics tasks while decoding
          // note: the sync is done here too, so that the wait is also covered by the yield
@@ -546,7 +547,7 @@
              }
          });
 
-@@ -4711,7 +4897,12 @@ private:
+@@ -4711,7 +4898,12 @@ private:
          if (spec) {
              bool ok = true;
              queue_tasks.yield_to_queue([&]() {
@@ -559,7 +560,7 @@
              });
 
              if (!ok) {
-@@ -4953,6 +5144,14 @@ private:
+@@ -4953,6 +5145,14 @@ private:
                      SLT_INF(slot, "accepted %2zu/%2zu draft tokens\n", accepted.size() - 1, n_draft);
                  }
 
@@ -574,7 +575,7 @@
                  common_speculative_accept(spec.get(), slot.id, accepted.size() - 1);
 
                  slot.spec_draft = std::move(accepted);
-@@ -5156,9 +5355,9 @@ bool server_context::load_model(common_params & params) {
+@@ -5156,9 +5356,9 @@ bool server_context::load_model(common_params & params) {
      return impl->load_model(params);
  }
 
@@ -586,7 +587,7 @@
  }
 
  void server_context::terminate() {
-@@ -5272,6 +5471,8 @@ void server_context::set_video_decoder(const mtmd_helper_video_decoder * decoder
+@@ -5272,6 +5472,8 @@ void server_context::set_video_decoder(const mtmd_helper_video_decoder * decoder
  // server_routes
  //
 
