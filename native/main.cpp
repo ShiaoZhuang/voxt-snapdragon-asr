@@ -43,7 +43,8 @@ static int run(const std::vector<std::string> & arguments) {
     if (arguments.size() == 2 && arguments[1] == "--help") {
         std::cout << "qwen3_asr_server --supervised --host 127.0.0.1 --port 0 "
                      "--model-directory DIR [--draft-model-path DIR --draft-bits 4|6|8] "
-                     "[--backend auto|cpu|opencl|hexagon] [--draft-backend opencl|hexagon] [--audio-backend opencl|hexagon] [--cache-limit-mb MB]\n";
+                     "[--backend auto|cpu|opencl|hexagon] [--draft-backend opencl|hexagon] [--audio-backend opencl|hexagon] [--cache-limit-mb MB]\n"
+                     "Cumulative preview: cumulative-preview-v1 (POST /v1/audio/transcriptions)\n";
         return 0;
     }
 

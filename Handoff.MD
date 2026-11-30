@@ -1,24 +1,30 @@
 # Voxt 骁龙实机验收
 
-## Windows ARM64 用户测试版 Pilot 1.2
+## Windows ARM64 用户测试版 Pilot 1.3
 
-在此前已经完成 HTP 实测的骁龙本仓库根目录，用普通 PowerShell 执行。若当前窗口曾设置过实验路由，请先移除该覆盖，或打开新窗口。
+在已跑通 Pilot 的骁龙本上，结束当前听写，退出旧版 Voxt。在仓库根目录打开普通 PowerShell，执行原来的一条命令。
 
 ```powershell
 .\scripts\win-arm64\update_and_verify.ps1
 ```
 
-如果 Pilot 1.1 只在任务管理器里出现，且没有窗口或托盘图标，可在仓库根目录运行下面这一段。第一步只结束安装在该仓库内的 Pilot 1.1 桌面进程，接着使用原入口升级。已有听写历史随新版继续使用。
+首次升级会校验并复用已有模型与签名 v73 库，构建支持预览的后端，用公开短句验证 HTP0 转录，并做一轮新的流式性能对照。成功的对照结果保存在固定版本目录，随后启动都可直接使用桌面快捷方式 **Voxt Snapdragon Pilot 1**。
+
+在记事本按一次 **Caps Lock**，持续说话，观察录音浮窗随语音更新文字。每积累约两秒音频就有一次预览机会，后端忙时会合并更新。开头两次从当前音频重新解码，之后允许修订上一版结尾的五个模型 token，并在需要时进一步退到完整字符。再按一次结束，处理剩余音频，向输入框和历史各提交一次。超过约一分钟的录音在低音量处划分窗口并延续字幕。遇到流式失败会尝试从完整原始录音恢复。
+
+音频编码、Q8 Target 和 Q4 DFlash 继续放在 HTP0。桌面默认使用累计音频预览。缓存优化先在独立进程试验，同一公开中文片段截取 18.5 秒，按两秒递增并补最后半秒。分别测普通预览、仅复用音频编码、仅复用 Target KV、两者同时启用。每组做两轮，交换顺序，检查每一步文字和 token ID。编码窗要求输入特征逐字节相同；Target 缓存要求静态提示和连续音频前缀匹配。后半段声音变大有可能改变早先的归一化特征，此时相应位置重算。
+
+- 设备结果在 `.local/voxt-user-test/voxt-snapdragon-user-test-1-3/logs/preview-profile/preview-summary.txt`，同目录的 `preview-steps.jsonl` 保留各阶段原始数值。若文字或 token 有差异，见 `preview-incomplete.txt`。
+- 节省百分比以普通预览十次请求的累计用时为分母，独立的 profiling 轮估算可复用编码窗与前缀占比。KV 已跳过的窗口也会省掉对应的音频编码，两种实测百分比不能相加。
+- 桌面用户感知延迟见 `%APPDATA%\VoxtNew\logs\voxtnew.log` 中的 `first_preview_ms` 和 `stop_to_final_ms`，分别从开始录音、停止录音起算。脚本中的末次 HTTP 时间只覆盖最后一个请求。
+
+在 Apple M3 Pro CPU 上，用本版相同模型回放上述片段，两轮均得到完全相同的预览和最终 token。普通预览十次请求平均累计 16.61 秒，编码复用 12.83 秒（节省 22.7%），Target KV 10.74 秒（35.4%），两者同时开启 10.78 秒（35.1%）。独立 profiling 轮事前估计为 36.4%。本例两种 KV 配置复用的位置相同，额外的编码缓存没有带来可辨别的进一步加速。骁龙结果以本机报告为准。
+
+想亲自体验缓存版时，先结束听写并退出 Voxt，再单独启动下面的入口。此开关只对这次启动生效。退出后用日常快捷方式打开，即恢复普通预览。
 
 ```powershell
-$old = Join-Path $PWD '.local\voxt-user-test\voxt-snapdragon-user-test-1-1\desktop\Voxt.exe'
-Get-Process Voxt -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $old } | Stop-Process -Force
-.\scripts\win-arm64\update_and_verify.ps1
+.\.local\voxt-user-test\voxt-snapdragon-user-test-1-3\open_voxt_user_test.ps1 -PreviewReuse
 ```
-
-默认入口安装并打开原版 Voxt 桌面应用的 Windows 移植版。首次安装校验已有的模型、后端、签名 DSP 库及桌面包，用公开短句检查真实转录和 HTP 放置。通过后生成固定版本目录及桌面快捷方式 **Voxt Snapdragon Pilot 1**。之后用快捷方式即可离线打开同一版。手动入口是 `.local/voxt-user-test/voxt-snapdragon-user-test-1-2/open_voxt_user_test.ps1`。三个 GGUF 优先与已有模型建立硬链接，跨卷时复制。应用使用原始卷积布局、全 HTP0 音频编码、Q8_0 Target、Q4_0 DFlash、队列深度 8 和 ubatch 512。
-
-看到 `Voxt main window visible and responding. Caps Lock ready` 表示这次启动的主窗口可见并响应消息，助手也已注册热键。如果提示未确认，请先查看 Voxt 欢迎页面和报告末尾的启动日志路径；如果 Windows 拒绝注册，报告会显示具体错误。首次如看到 Voxt 欢迎引导，可选稍后设置，模型会自动识别。打开普通记事本，把光标放在正文，按一次 **Caps Lock** 开始录音，说完再按一次。观察文字是否进入原输入框、Voxt 左侧「历史」是否出现同一句话。此版本测试停止录音后的最终转录。录音使用 Windows 默认麦克风，需要允许桌面应用访问麦克风。建议各试一条短句和一段日常长话，记录第二次按键后到文字出现的时间。安装报告在命令最后显示；应用启动日志在固定版本目录的 `logs` 下。
 
 ## 性能实验入口
 

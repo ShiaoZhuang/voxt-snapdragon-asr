@@ -27,39 +27,15 @@ try {
         Write-Host '[voxt] Resolving the verified all-HTP backend and models.'
         $backendScript = Join-Path $PSScriptRoot 'start_user_backend.ps1'
         $params = @{ InstallDirectory=$InstallDirectory; BuildDirectory=$BuildDirectory }
-        # Reuse Pilot 1's completed device test only for the same verified native
-        # binaries, signed DSP pair and GGUFs. ResolveOnly checks the source hashes.
-        $reuseBackend = $false
+        if (!(& (Join-Path $PSScriptRoot 'test_preview_build.ps1') -BuildDirectory $BuildDirectory)) {
+            Write-Host '[voxt] Building the preview-capable HTP server with the local SDK and signed v73 library.'
+            & (Join-Path $PSScriptRoot 'build_native.ps1') -BuildDirectory $BuildDirectory -BackendOnly -Hexagon -InstallHexagonSdk -ExternalHtpOps | Out-Host
+        }
         $nativeManifest = Get-Content -Raw -LiteralPath (Join-Path $BuildDirectory 'hexagon/verify_native_manifest.json') | ConvertFrom-Json
         $assets = Get-Content -Raw -LiteralPath (Join-Path $InstallDirectory 'verify_manifest.json') | ConvertFrom-Json
         $lock = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../../sources.lock.json') | ConvertFrom-Json
-        foreach ($priorTag in 'voxt-snapdragon-user-test-1-1','voxt-snapdragon-user-test-1') {
-            $previous = Join-Path $base "$priorTag/pilot.json"
-            if (!(Test-Path -LiteralPath $previous -PathType Leaf)) { continue }
-            try {
-                $prior = Get-Content -Raw -LiteralPath $previous | ConvertFrom-Json
-                $reuseBackend = $prior.Tag -eq $priorTag
-                foreach ($name in 'qwen3_asr_server.exe','OpenCL.dll') {
-                    $reuseBackend = $reuseBackend -and $prior.Files.("backend/$name") -eq $nativeManifest.files.$name
-                }
-                foreach ($name in 'models/target.gguf','models/mmproj.gguf','models/draft-4.gguf') {
-                    $reuseBackend = $reuseBackend -and $prior.Files.$name -eq $assets.files.$name
-                }
-                foreach ($f in $lock.geniex_htp.files.PSObject.Properties) {
-                    $reuseBackend = $reuseBackend -and $prior.Files.("ops/$($f.Name)") -eq $f.Value
-                }
-            } catch { $reuseBackend = $false }
-            if ($reuseBackend) { break }
-        }
-        if ($reuseBackend) {
-            $cfg = & $backendScript @params -ResolveOnly
-            Write-Host "[voxt] Reusing the matching all-HTP backend test from $priorTag."
-            $notes.Add("All-HTP backend self-check: reused $priorTag result")
-        } else {
-            Write-Host '[voxt] Checking one public recording on the frozen backend.'
-            $cfg = & $backendScript @params -LogDirectory $LogDirectory -PassThru
-            $notes.Add('All-HTP Q8 Target + Q4 DFlash + original audio layout | backend transcription self-check: PASS')
-        }
+        $cfg = & $backendScript @params -LogDirectory $LogDirectory -PassThru
+        $notes.Add('New preview backend: HTP0 audio + Target + Q4 DFlash transcription self-check passed.')
 
         $archive = Join-Path $stage 'desktop.zip'
         $url = "https://github.com/ShiaoZhuang/voxt-snapdragon-asr/releases/download/$($release.tag)/$($release.asset)"
@@ -105,6 +81,26 @@ try {
         [IO.Directory]::Move($stage,$dest)
         $stage = $null
     }
+    # Benchmark once per immutable pilot. Keep raw rows and retry an incomplete run.
+    $profileRoot = Join-Path $dest 'logs/preview-profile'
+    $profileSummary = Join-Path $profileRoot 'preview-summary.txt'
+    $profileFailure = $null
+    try {
+        if (!(Test-Path -LiteralPath $profileSummary -PathType Leaf)) {
+            $python = (Get-Command python -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
+            Write-Host '[voxt] Profiling cumulative previews and exact encoder reuse on the public 18.5 s sample.'
+            & $python (Join-Path $PSScriptRoot 'measure_streaming_preview.py') --server (Join-Path $dest 'backend/qwen3_asr_server.exe') --assets $InstallDirectory --ops (Join-Path $dest 'ops') --logs $profileRoot | Out-Host
+            if ($LASTEXITCODE -ne 0) { throw "Preview profile failed. See $profileRoot" }
+        }
+        foreach ($line in (Get-Content -LiteralPath $profileSummary -Encoding UTF8)) {
+            $notes.Add($line)
+            Write-Host "[voxt] $line"
+        }
+    } catch {
+        $profileFailure = "Preview measurements incomplete: $($_.Exception.Message)"
+        $notes.Add($profileFailure)
+        Write-Warning $profileFailure
+    }
     $start = Join-Path $dest 'open_voxt_user_test.ps1'
     $shortcuts = [Environment]::GetFolderPath('DesktopDirectory')
     if ($shortcuts -and (Test-Path -LiteralPath $shortcuts)) {
@@ -120,9 +116,10 @@ try {
     }
     & $start
     $notes.Add("Voxt ARM64 desktop | $($release.tag) | open: $start")
-    $notes.Add('User check: focus Notepad, tap Caps Lock, speak, tap Caps Lock again. Check the text and Voxt History.')
+    $notes.Add('User check: tap Caps Lock in Notepad, speak for several seconds, watch the live preview, then tap again for final insertion.')
+    if ($profileFailure) { throw "Desktop started. $profileFailure" }
 } catch {
-    $notes.Add("Desktop pilot INCOMPLETE | $($_.Exception.Message)")
+    $notes.Add("Pilot verification INCOMPLETE | $($_.Exception.Message)")
     throw
 } finally {
     if ($stage -and (Test-Path -LiteralPath $stage)) { Remove-Item -Recurse -Force -LiteralPath $stage }

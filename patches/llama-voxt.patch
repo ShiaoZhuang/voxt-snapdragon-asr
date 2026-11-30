@@ -151,11 +151,14 @@
      void update_meta(const server_context & ctx_server) {
 --- a/tools/server/server-task.h
 +++ b/tools/server/server-task.h
-@@ -81,6 +81,11 @@
+@@ -81,6 +81,14 @@ struct task_params {
      bool return_tokens   = false;
      bool return_progress = false;
 
 +    bool voxt_final = false;
++    int32_t voxt_preview_step = -1;
++    std::string voxt_preview_session;
++    bool voxt_preview_final = false;
 +    bool voxt_stop_on_loop = false;
 +    llama_token voxt_eos = LLAMA_TOKEN_NULL;
 +    llama_token voxt_eot = LLAMA_TOKEN_NULL;
@@ -165,22 +168,57 @@
      int32_t n_keep    =  0; // number of tokens to keep from initial prompt
 --- a/tools/server/server-common.h
 +++ b/tools/server/server-common.h
-@@ -447,6 +447,14 @@
-     uint64_t n_draft_tokens      = 0;
+@@ -274,6 +274,28 @@ public:
+
+     size_t get_common_prefix(const server_tokens & b) const;
+
++    void retain_asr_windows(mtmd_asr_cache * cache, size_t n_past) const {
++        for (const auto & entry : map_idx_to_media) {
++            if (entry.first >= n_past) {
++                break;
++            }
++            mtmd_asr_cache_retain(cache, entry.second.get());
++        }
++    }
++
++    bool identify_asr_windows(mtmd_context * ctx) {
++        bool complete = !map_idx_to_media.empty();
++        for (auto & entry : map_idx_to_media) {
++            if (!mtmd_identify_asr_window(ctx, entry.second.get())) {
++                complete = false;
++                break;
++            }
++        }
++        hashes.clear();
++        update_hashes();
++        return complete;
++    }
++
+     const std::vector<prefix_hash> & get_prefix_hashes() const { return hashes; }
+
+     // lower bound of get_common_prefix(), b is known only by its prefix hashes
+@@ -448,6 +470,21 @@ struct server_slot_stats {
      uint64_t n_draft_accepted    = 0;
      uint64_t n_draft_verif_steps = 0;
-+
+
 +    int64_t voxt_audio_microseconds = 0;
++    int64_t voxt_kv_prepare_us = 0;
++    uint64_t voxt_encoder_cache_hits = 0;
++    uint64_t voxt_encoder_cache_misses = 0;
++    uint64_t voxt_encoder_cache_eligible = 0;
++    int64_t voxt_encoder_cache_eligible_us = 0;
++    uint64_t voxt_encoder_cache_prefix_windows = 0;
++    uint64_t voxt_encoder_cache_prefix_tokens = 0;
 +    uint64_t voxt_audio_htp_events = 0;
 +    int64_t voxt_draft_microseconds   = 0;
 +    int64_t voxt_verify_microseconds  = 0;
 +    int32_t voxt_live_verify_rounds   = 0;
 +    int64_t voxt_context_microseconds = 0;
 +    std::vector<json> voxt_first_rounds;
-
++
      // these are absolute timestamps (in us)
      // note: must be signed - they are subtracted before the later ones are set
-diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
+     int64_t t_start       = 0;
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
 @@ -1,4 +1,9 @@
@@ -193,17 +231,77 @@ diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
  #include <atomic>
  #include <thread>
  #include "base64.hpp"
-@@ -883,9 +888,19 @@
+@@ -264,7 +269,32 @@ struct server_batch {
+     }
+ };
+
++// Read once per process. Cache reuse takes precedence over exact profiling.
++static int voxt_encoder_cache_mode() {
++    static const int mode = [] {
++        auto enabled = [](const char * name) {
++            const char * value = std::getenv(name);
++            return value && std::strcmp(value, "1") == 0;
++        };
++        return enabled("VOXT_EXPERIMENTAL_ENCODER_CACHE") ? 2 : enabled("VOXT_PROFILE_ENCODER_CACHE") ? 1 : 0;
++    }();
++    return mode;
++}
++
++static bool voxt_target_kv_enabled() {
++    static const bool enabled = [] {
++        const char * value = std::getenv("VOXT_EXPERIMENTAL_TARGET_KV");
++        return value && std::strcmp(value, "1") == 0;
++    }();
++    return enabled;
++}
++
+ struct server_slot {
++    std::shared_ptr<mtmd_asr_cache> voxt_encoder_cache;
++    std::string voxt_preview_session;
++    int32_t voxt_preview_step = -1;
++    bool voxt_kv_ready = false;
++
+     int id;
+
+     llama_context * ctx_tgt = nullptr;
+@@ -689,6 +719,14 @@ struct server_slot {
+                 prompt_clear();
+             }
+
++            if (task->params.voxt_preview_final) {
++                if (voxt_kv_ready) {
++                    prompt_clear(); // removes both Target and Draft sequences
++                }
++                voxt_encoder_cache.reset();
++                voxt_preview_session.clear();
++                voxt_kv_ready = false;
++            }
+             callback_on_reset(*this);
+
+             reset();
+@@ -883,9 +921,31 @@ struct server_slot {
      }
  };
 
 +struct voxt_audio_measurement {
 +    int64_t us = 0;
 +    uint64_t htp_events = 0;
++    mtmd_asr_cache_result cache = {};
 +
 +    void add_to(server_slot_stats & stats) const {
 +        stats.voxt_audio_microseconds += us;
 +        stats.voxt_audio_htp_events += htp_events;
++        if (cache.compared) {
++            const auto seen = stats.voxt_encoder_cache_hits + stats.voxt_encoder_cache_misses;
++            if (cache.eligible && stats.voxt_encoder_cache_prefix_windows == seen) {
++                ++stats.voxt_encoder_cache_prefix_windows;
++                stats.voxt_encoder_cache_prefix_tokens += cache.n_tokens;
++            }
++            stats.voxt_encoder_cache_hits += cache.reused;
++            stats.voxt_encoder_cache_misses += !cache.reused;
++            stats.voxt_encoder_cache_eligible += cache.eligible;
++            stats.voxt_encoder_cache_eligible_us += cache.eligible_us;
++        }
 +    }
 +};
 +
@@ -214,10 +312,11 @@ diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
      const auto & mctx = slot.mctx;
      const auto & input_tokens = slot.task->tokens;
      const auto & chunk = input_tokens.find_chunk(idx);
-@@ -912,7 +927,26 @@
+@@ -912,7 +972,29 @@ static int encode_mtmd_chunk(const server_slot & slot, mtmd::batch_ptr & mbatch,
      // TODO @ngxson : move this log line to debug when it become more stable
      SLT_TRC(slot, "encoding mtmd batch from idx = %zu, n_chunks = %d\n", idx, n_added);
 
+-    res = mtmd_batch_encode(mbatch.get());
 +    // Read the host-side HTP profiler on either side of the synchronous encoder.
 +    // This ASR server runs a single slot, so Target and Draft cannot overlap this window.
 +    const bool trace_audio = slot.task->params.voxt_final && voxt_trace_enabled();
@@ -230,9 +329,12 @@ diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
 +        }
 +    }
 +    const uint64_t ops_before = count_ops ? count_ops() : 0;
-+    const int64_t start_us = trace_audio ? ggml_time_us() : 0;
-     res = mtmd_batch_encode(mbatch.get());
-+    if (trace_audio && res == 0) {
++    const bool measure_audio = slot.task->params.voxt_final;
++    const int64_t start_us = measure_audio ? ggml_time_us() : 0;
++    res = slot.voxt_encoder_cache
++        ? mtmd_batch_encode_asr_cached(mbatch.get(), slot.voxt_encoder_cache.get(), voxt_encoder_cache_mode() == 2, &audio.cache)
++        : mtmd_batch_encode(mbatch.get());
++    if (measure_audio && res == 0) {
 +        audio.us = ggml_time_us() - start_us;
 +        if (count_ops) {
 +            audio.htp_events = count_ops() - ops_before;
@@ -241,7 +343,7 @@ diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
      if (res != 0) {
          SLT_ERR(slot, "failed to encode mtmd batch for chunk idx = %zu, res = %d\n", idx, res);
          return -1;
-@@ -926,7 +960,7 @@
+@@ -926,7 +1008,7 @@ static int encode_mtmd_chunk(const server_slot & slot, mtmd::batch_ptr & mbatch,
  // note: this is not a member of server_slot because we want to run it inside yield_to_queue
  //       slot is passed as const to avoid accidental modification of the slot state
  //       some pointers are allowed to be used, they are not used by to_json()
@@ -250,7 +352,7 @@ diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
      GGML_ASSERT(slot.mctx);
      const auto & mctx = slot.mctx;
      const auto & input_tokens = slot.task->tokens;
-@@ -993,7 +1027,7 @@
+@@ -993,7 +1075,7 @@ static int process_mtmd_chunk(const server_slot & slot, mtmd::batch_ptr & mbatch
 
      // otherwise, the batch is either uninitialized or is used up
      // we need to create & encode a new batch
@@ -259,7 +361,7 @@ diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
          return -1;
      }
 
-@@ -1093,6 +1127,7 @@
+@@ -1093,6 +1175,7 @@ private:
      // use server_context methods instead
 
      common_params params_base;
@@ -267,7 +369,7 @@ diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
 
      // note: keep these alive - they determine the lifetime of the model, context, etc.
      common_init_result_ptr llama_init;
-@@ -1323,6 +1358,7 @@
+@@ -1323,6 +1406,7 @@ private:
              params_base.load_progress_callback_user_data = &load_progress_text;
          }
 
@@ -275,7 +377,50 @@ diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
          llama_init = common_init_from_params(params_base);
 
          model_tgt = llama_init->model();
-@@ -2207,7 +2243,17 @@
+@@ -2051,6 +2135,42 @@ private:
+         // the per-request limit takes priority over the global one
+         slot.n_predict_max = task.params.n_predict != -1 ? task.params.n_predict : params_base.n_predict;
+
++        if (voxt_encoder_cache_mode() || voxt_target_kv_enabled()) {
++            const auto & p = task.params;
++            const bool preview = slot.mctx && p.voxt_final && !p.voxt_preview_session.empty() && p.voxt_preview_step >= 0;
++            const bool continuing = preview && slot.voxt_preview_session == p.voxt_preview_session &&
++                                    p.voxt_preview_step > slot.voxt_preview_step;
++            if (!continuing) {
++                if (slot.voxt_kv_ready) {
++                    slot.prompt_clear();
++                }
++                slot.voxt_encoder_cache.reset();
++                slot.voxt_kv_ready = false;
++            }
++            if (preview && voxt_encoder_cache_mode()) {
++                if (slot.voxt_encoder_cache) {
++                    mtmd_asr_cache_advance(slot.voxt_encoder_cache.get());
++                } else {
++                    slot.voxt_encoder_cache.reset(mtmd_asr_cache_init(slot.mctx), mtmd_asr_cache_free);
++                }
++            }
++            // The pinned Qwen3-ASR Target and DFlash use full-attention KV.
++            // Upstream truncates both via slot.mem.seq_rm, keeping the Draft KV
++            // that was populated from the exact Target features at those positions.
++            const bool kv_supported = ctx_tgt_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_PART &&
++                    llama_model_n_swa(model_tgt) == 0 && (!ctx_dft ||
++                    (ctx_dft_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_PART && llama_model_n_swa(model_dft) == 0 &&
++                     llama_model_dflash_variant(model_dft) == LLAMA_DFLASH_VARIANT_DFLASH));
++            if (preview && voxt_target_kv_enabled() && kv_supported) {
++                const auto start_us = ggml_time_us();
++                const bool complete = task.tokens.identify_asr_windows(slot.mctx);
++                slot.stats.voxt_kv_prepare_us = ggml_time_us() - start_us;
++                task.params.cache_prompt = complete && slot.voxt_kv_ready && continuing;
++                slot.voxt_kv_ready = complete;
++            }
++            slot.voxt_preview_session = preview ? p.voxt_preview_session : "";
++            slot.voxt_preview_step = preview ? p.voxt_preview_step : -1;
++        }
+         slot.task = std::make_unique<const server_task>(std::move(task));
+
+         if (slot.task->type == SERVER_TASK_TYPE_TTS) {
+@@ -2207,7 +2327,17 @@ private:
              }
          }
 
@@ -294,7 +439,7 @@ diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
              slot.stop           = STOP_TYPE_EOS;
              slot.has_next_token = false;
 
-@@ -3879,9 +3925,20 @@
+@@ -3879,9 +4009,20 @@ private:
 
          // generate the actual drafts (if any)
          if (!drafting.empty()) {
@@ -315,7 +460,17 @@ diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
          }
 
          // make checkpoints if needed
-@@ -4375,9 +4432,11 @@
+@@ -4264,6 +4405,9 @@ private:
+                             SLT_WRN(slot, "n_past was set to %d\n", n_past);
+                         }
+
++                        if (n_past > 0 && slot.voxt_kv_ready && slot.voxt_encoder_cache) {
++                            input_tokens.retain_asr_windows(slot.voxt_encoder_cache.get(), n_past);
++                        }
+                         slot.stats.n_prompt_cached    = n_past;
+                         slot.stats.n_prompt_processed = 0;
+
+@@ -4375,9 +4519,11 @@ private:
                          // encode on the worker thread, so we can still handle metrics tasks
                          size_t n_tokens_out = 0;
                          int32_t res = 0;
@@ -328,7 +483,7 @@ diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
 
                          if (res != 0) {
                              SLT_ERR(slot, "failed to process mtmd chunk, res = %d\n", res);
-@@ -4588,9 +4647,11 @@
+@@ -4588,9 +4734,11 @@ private:
              if (!embd) {
                  // encode on the worker thread, so we can still handle metrics tasks
                  int32_t res = 0;
@@ -341,7 +496,7 @@ diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
                  embd = res == 0 ? mtmd_batch_get_output_embd(slot.mbatch.get(), chunk.get()) : nullptr;
              }
 
-@@ -4644,11 +4705,50 @@
+@@ -4644,11 +4792,50 @@ private:
 
          // yield to the queue, so we can still handle metrics tasks while decoding
          // note: the sync is done here too, so that the wait is also covered by the yield
@@ -392,7 +547,7 @@ diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
              }
          });
 
-@@ -4711,7 +4811,12 @@
+@@ -4711,7 +4898,12 @@ private:
          if (spec) {
              bool ok = true;
              queue_tasks.yield_to_queue([&]() {
@@ -405,7 +560,7 @@ diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
              });
 
              if (!ok) {
-@@ -4953,6 +5058,14 @@
+@@ -4953,6 +5145,14 @@ private:
                      SLT_INF(slot, "accepted %2zu/%2zu draft tokens\n", accepted.size() - 1, n_draft);
                  }
 
@@ -420,7 +575,7 @@ diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
                  common_speculative_accept(spec.get(), slot.id, accepted.size() - 1);
 
                  slot.spec_draft = std::move(accepted);
-@@ -5156,9 +5269,9 @@
+@@ -5156,9 +5356,9 @@ bool server_context::load_model(common_params & params) {
      return impl->load_model(params);
  }
 
@@ -432,15 +587,15 @@ diff --git a/tools/server/server-context.cpp b/tools/server/server-context.cpp
  }
 
  void server_context::terminate() {
-@@ -5271,6 +5384,8 @@
- //
+@@ -5272,6 +5472,8 @@ void server_context::set_video_decoder(const mtmd_helper_video_decoder * decoder
  // server_routes
  //
-+
-+#include "transcriptions.inc"
 
++#include "transcriptions.inc"
++
  std::unique_ptr<server_res_generator> server_routes::handle_completions_impl(
              const server_http_req & req,
+             server_task_type type,
 --- a/ggml/src/ggml-opencl/ggml-opencl.cpp
 +++ b/ggml/src/ggml-opencl/ggml-opencl.cpp
 @@ -481,6 +481,8 @@
@@ -833,3 +988,190 @@ diff --git a/src/llama-context.cpp b/src/llama-context.cpp
      }
 
      ggml_tensor * cur = build_vit(inp, n_pos,
+--- a/tools/mtmd/mtmd.h
++++ b/tools/mtmd/mtmd.h
+@@ -384,6 +384,27 @@ MTMD_API int32_t mtmd_batch_add_chunk(mtmd_batch * batch, const mtmd_input_chunk
+ // returns 0 on success
+ // returns 1 on generic error
+ MTMD_API int32_t mtmd_batch_encode(mtmd_batch * batch);
++
++// Give a Qwen3-ASR audio chunk a stable identity derived from its actual
++// normalized graph input. Call before server prompt-prefix matching.
++MTMD_API bool mtmd_identify_asr_window(mtmd_context * ctx, mtmd_input_chunk * chunk);
++
++// Per-slot Qwen3-ASR cumulative previews. Advance once per new request in the
++// same recording. Profile mode compares the same inputs but still runs the graph.
++struct mtmd_asr_cache;
++struct mtmd_asr_cache_result {
++    bool compared;
++    bool eligible;
++    bool reused;
++    uint32_t n_tokens;
++    int64_t eligible_us;
++};
++MTMD_API struct mtmd_asr_cache * mtmd_asr_cache_init(mtmd_context * ctx);
++MTMD_API void mtmd_asr_cache_free(struct mtmd_asr_cache * cache);
++MTMD_API void mtmd_asr_cache_advance(struct mtmd_asr_cache * cache);
++MTMD_API void mtmd_asr_cache_retain(struct mtmd_asr_cache * cache, const mtmd_input_chunk * chunk);
++MTMD_API int32_t mtmd_batch_encode_asr_cached(mtmd_batch * batch, struct mtmd_asr_cache * cache,
++                                              bool reuse, struct mtmd_asr_cache_result * result);
+ MTMD_API float * mtmd_batch_get_output_embd(mtmd_batch * batch, const mtmd_input_chunk * chunk);
+
+
+--- a/tools/mtmd/mtmd.cpp
++++ b/tools/mtmd/mtmd.cpp
+@@ -1,6 +1,7 @@
+ #include "mtmd-subcontext.h"
+ #include "models/models.h"
+ #include "mtmd-impl.h"
++#include "hash/hash.h"
+ #include "mtmd.h"
+ #include "mtmd-internal.h"
+ #include "mtmd-audio.h"
+@@ -21,6 +22,7 @@
+ #endif
+
+ #include <algorithm>
++#include <array>
+ #include <cctype>
+ #include <cerrno>
+ #include <cmath>
+@@ -4616,6 +4618,138 @@ static int32_t mtmd_batch_encode_impl(mtmd_batch * batch) {
+     return res;
+ }
+
++bool mtmd_identify_asr_window(mtmd_context * ctx, mtmd_input_chunk * chunk) {
++    auto * audio = chunk->tokens_audio.get();
++    if (!ctx->ctx_a || ctx->ctx_a->model.proj_type != PROJECTOR_TYPE_QWEN3A ||
++            !audio || !audio->source || audio->track || audio->batch_f32.entries.size() != 1) {
++        return false;
++    }
++    if (!ctx->audio_preproc->compute(*audio->source) || audio->source_idx >= audio->source->entries.size()) {
++        return false;
++    }
++    const auto & image = audio->source->entries[audio->source_idx];
++    const auto & mel = image.get_ro_buf();
++    if (mel.empty()) {
++        return false;
++    }
++    audio->id = "voxt-qwen3asr:" + std::to_string(image.nx()) + ":" + std::to_string(image.ny()) +
++                ":" + std::to_string(audio->n_tokens) + ":" + hash_sha256_hex(mel.data(), mel.size() * sizeof(float));
++    return true;
++}
++
++// The exact graph input is the normalized mel window. Every append can change
++// the whole-utterance log-mel floor and the last reflected STFT frames.
++struct mtmd_asr_cache {
++    struct window {
++        uint64_t generation = 0;
++        int nx = 0, ny = 0;
++        uint32_t n_tokens = 0;
++        std::vector<float> mel, embeddings;
++    };
++
++    mtmd_context * ctx;
++    uint64_t generation = 1;
++    // At most 16 MiB of retained mel and embeddings, for the first 64 seconds.
++    std::array<window, 8> windows{};
++    explicit mtmd_asr_cache(mtmd_context * ctx) : ctx(ctx) {}
++};
++
++mtmd_asr_cache * mtmd_asr_cache_init(mtmd_context * ctx) {
++    return new mtmd_asr_cache(ctx);
++}
++
++void mtmd_asr_cache_free(mtmd_asr_cache * cache) {
++    delete cache;
++}
++
++void mtmd_asr_cache_advance(mtmd_asr_cache * cache) {
++    ++cache->generation;
++}
++
++static bool mtmd_asr_window_matches(const mtmd_asr_cache & cache, const mtmd_asr_cache::window & saved,
++                                    const mtmd_audio_tokens & audio, const mtmd_image_f32 & image) {
++    const auto & mel = image.get_ro_buf();
++    return !mel.empty() && saved.generation + 1 == cache.generation && saved.n_tokens == audio.n_tokens &&
++           saved.nx == image.nx() && saved.ny == image.ny() && saved.mel.size() == mel.size() &&
++           std::memcmp(saved.mel.data(), mel.data(), mel.size() * sizeof(float)) == 0;
++}
++
++void mtmd_asr_cache_retain(mtmd_asr_cache * cache, const mtmd_input_chunk * chunk) {
++    const auto * audio = chunk->tokens_audio.get();
++    if (!audio || !audio->source || audio->source_idx >= cache->windows.size() ||
++            audio->source_idx >= audio->source->entries.size()) {
++        return;
++    }
++    auto & saved = cache->windows[audio->source_idx];
++    if (mtmd_asr_window_matches(*cache, saved, *audio, audio->source->entries[audio->source_idx])) {
++        saved.generation = cache->generation;
++    }
++}
++
++int32_t mtmd_batch_encode_asr_cached(mtmd_batch * batch, mtmd_asr_cache * cache, bool reuse,
++                                    mtmd_asr_cache_result * result) {
++    *result = {};
++    auto * ctx = batch->ctx;
++    if (!cache || cache->ctx != ctx || batch->entries.size() != 1 || !ctx->ctx_a ||
++            ctx->ctx_a->model.proj_type != PROJECTOR_TYPE_QWEN3A) {
++        return mtmd_batch_encode(batch);
++    }
++    const auto * audio = batch->entries[0]->tokens_audio.get();
++    if (!audio || audio->track || !audio->source || audio->batch_f32.entries.size() != 1) {
++        return mtmd_batch_encode(batch);
++    }
++    result->compared = true;
++    result->n_tokens = audio->n_tokens;
++    if (audio->source_idx >= cache->windows.size()) {
++        return mtmd_batch_encode(batch);
++    }
++    std::lock_guard<std::mutex> lock(ctx->compute_mutex);
++    try {
++        mtmd_image_f32_batch prepared;
++        if (!mtmd_audio_batch_prepare(ctx, audio->batch_f32, audio->source.get(), audio->source_idx, prepared)) {
++            return 1;
++        }
++        ctx->gen_ref = {};
++        const auto & image = prepared.entries[0];
++        const auto & mel = image.get_ro_buf();
++        const size_t n_output = (size_t) audio->n_tokens * ctx->n_embd_out();
++        auto & saved = cache->windows[audio->source_idx];
++        result->eligible = mtmd_asr_window_matches(*cache, saved, *audio, image);
++        if (reuse && result->eligible && saved.embeddings.size() == n_output) {
++            batch->output_embd = saved.embeddings;
++            saved.generation = cache->generation;
++            result->reused = true;
++            return 0;
++        }
++
++        batch->output_embd.resize(n_output);
++        const int64_t start_us = result->eligible ? ggml_time_us() : 0;
++        if (!ctx->ctx_a->encode_batch(ctx->n_threads, &prepared, batch->output_embd)) {
++            return 1;
++        }
++        if (result->eligible) {
++            result->eligible_us = ggml_time_us() - start_us;
++        }
++        const size_t max_floats = 2 * 1024 * 1024 / sizeof(float);
++        if (mel.size() + n_output <= max_floats) {
++            mtmd_asr_cache::window next;
++            next.generation = cache->generation;
++            next.n_tokens = audio->n_tokens;
++            next.nx = image.nx();
++            next.ny = image.ny();
++            next.mel = mel;
++            if (reuse) {
++                next.embeddings = batch->output_embd;
++            }
++            saved = std::move(next);
++        }
++        return 0;
++    } catch (const std::exception & e) {
++        LOG_ERR("%s: error: %s\n", __func__, e.what());
++        return 1;
++    }
++}
++
+ int32_t mtmd_batch_encode(mtmd_batch * batch) {
+     std::lock_guard<std::mutex> lock(batch->ctx->compute_mutex);
+     try {

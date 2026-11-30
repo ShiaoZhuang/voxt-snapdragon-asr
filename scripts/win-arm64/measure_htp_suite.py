@@ -64,11 +64,15 @@ def errors(reference, text):
 
 @contextmanager
 def server(args, draft, profile, ubatch, log, *, target_backend="hexagon", draft_backend="hexagon",
-           extra_env=None, with_pid=False):
-    command = [str(args.server), "--supervised", "--backend", target_backend, "--audio-backend", "hexagon",
+           extra_env=None, with_pid=False, audio_backend="hexagon"):
+    command = [str(args.server), "--supervised", "--backend", target_backend,
                "--model-directory", str(args.assets / "models")]
+    if audio_backend:
+        command += ["--audio-backend", audio_backend]
     if draft:
-        command += ["--draft-model-path", str(args.assets / "models"), "--draft-bits", "4", "--draft-backend", draft_backend]
+        command += ["--draft-model-path", str(args.assets / "models"), "--draft-bits", "4"]
+        if draft_backend:
+            command += ["--draft-backend", draft_backend]
     env = dict(os.environ, VOXT_ASR_TRACE="1", OMNI_DFLASH_PROFILE="1", GGML_HEXAGON_DEVICES="HTP0",
                GGML_HEXAGON_LIBHTP_DIR=str(args.ops), GGML_HEXAGON_PROFILE=str(int(profile)),
                GGML_HEXAGON_OPPOLL="0", GGML_HEXAGON_OPBATCH="2048", GGML_HEXAGON_OPFUSION="1",
@@ -104,11 +108,10 @@ def server(args, draft, profile, ubatch, log, *, target_backend="hexagon", draft
             raise RuntimeError(f"server exit {child.returncode}; see {log.name}")
 
 
-def request(port, sample):
-    wav, duration, lang, reference = sample
+def transcription_event(port, wav, fields):
     boundary = b"voxt-htp-suite-boundary"
     parts = [b'Content-Disposition: form-data; name="file"; filename="input.wav"\r\nContent-Type: audio/wav\r\n\r\n' + wav]
-    for key, value in (("language", lang), ("include_generation_metadata", "true"), ("stream", "true")):
+    for key, value in fields.items():
         parts.append(f'Content-Disposition: form-data; name="{key}"\r\n\r\n{value}'.encode())
     body = b"".join(b"--" + boundary + b"\r\n" + part + b"\r\n" for part in parts) + b"--" + boundary + b"--\r\n"
     conn = http.client.HTTPConnection("127.0.0.1", port, timeout=180)
@@ -140,8 +143,16 @@ def request(port, sample):
         raise RuntimeError(f"HTTP {response.status}, incomplete response: {raw[-350:]!r}")
     events = [json.loads(line) for line in data[:-1]]
     done = next((ev for ev in events if ev.get("type") == "transcript.text.done"), None)
-    if not done or not done.get("text"):
-        raise RuntimeError(f"no complete transcript: {raw[-350:]!r}")
+    if done is None:
+        raise RuntimeError(f"no final event: {raw[-350:]!r}")
+    return ms, done
+
+
+def request(port, sample):
+    wav, duration, lang, reference = sample
+    ms, done = transcription_event(port, wav, dict(language=lang, include_generation_metadata="true", stream="true"))
+    if not done.get("text"):
+        raise RuntimeError("no complete transcript")
     m = done["generation_metadata"]
     if m["finish_reason"] != "stop" or not m["token_ids"] or m["generated_token_count"] <= 0:
         raise RuntimeError(f"incomplete generation: {m['finish_reason']}")

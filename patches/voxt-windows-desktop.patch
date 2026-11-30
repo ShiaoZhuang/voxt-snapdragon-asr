@@ -131,6 +131,28 @@ index 0000000..97e14e7
 +		t.Fatal("family startup or manifest discovery did not return on Windows")
 +	}
 +}
+diff --git a/Voxt/internal/asr/asr.go b/Voxt/internal/asr/asr.go
+index 10fce33..b8dd20e 100644
+--- a/Voxt/internal/asr/asr.go
++++ b/Voxt/internal/asr/asr.go
+@@ -37,6 +37,9 @@ type Caps struct {
+ 	// File: FileTranscriber (the whole recording after it stops).
+ 	Stream bool
+ 	File   bool
++	// RecoverFile retries a failed live session from the original recording
++	// through this provider's FileTranscriber before any text is inserted.
++	RecoverFile bool
+ 	// Prompt: it takes a free-text prompt (context, spelling, style),
+ 	// FileRequest.Prompt / StreamRequest.Prompt. Hints: it takes a list
+ 	// of words to favour (hot words), the dictionary's terms.
+@@ -106,6 +109,7 @@ type FileTranscriber interface {
+ 
+ // StreamRequest opens a stream.
+ type StreamRequest struct {
++	SessionID  string // optional local recording id for timing diagnostics
+ 	SampleRate int    // of the PCM Send gets; 0: SampleRate
+ 	Lang       string // a language hint, "" detects
+ 	Hints      []string
 diff --git a/Voxt/internal/childprocess/background_other.go b/Voxt/internal/childprocess/background_other.go
 new file mode 100644
 index 0000000..4240a97
@@ -227,19 +249,6 @@ index 650a484..08e13d7 100644
    "%d step to go": "还差 %d 步",
    "%d steps to go": "还差 %d 步",
    "%s (once Accessibility is allowed)": "%s（允许辅助功能后可用）",
-diff --git a/Voxt/internal/local/library.go b/Voxt/internal/local/library.go
-index 88e9c1e..d05b1eb 100644
---- a/Voxt/internal/local/library.go
-+++ b/Voxt/internal/local/library.go
-@@ -63,7 +63,7 @@ func (l *Library) Installed(kind Kind) []Model {
- 	var out []Model
- 	for m := range models.All() {
- 		if string(m.Kind) == string(kind) && !m.Retired && l.models.Installed(m.ID) {
--			out = append(out, Model{Kind: kind, ID: m.ID, Name: l.name(m.ID), Features: m.Features, Stream: kind == ASR && m.Runtime == models.Omni})
-+			out = append(out, Model{Kind: kind, ID: m.ID, Name: l.name(m.ID), Features: m.Features, Stream: kind == ASR && m.Runtime == models.Omni && !l.models.Packaged(m.ID)})
- 		}
- 	}
- 	return out
 diff --git a/Voxt/internal/models/claims.go b/Voxt/internal/models/claims.go
 index bcab5b1..de2d8ee 100644
 --- a/Voxt/internal/models/claims.go
@@ -450,7 +459,7 @@ index 0000000..92a472f
 +	return aok && bok && av == bv
 +}
 diff --git a/Voxt/internal/omni/asr.go b/Voxt/internal/omni/asr.go
-index 0d8bc08..2172cca 100644
+index 0d8bc08..885e70d 100644
 --- a/Voxt/internal/omni/asr.go
 +++ b/Voxt/internal/omni/asr.go
 @@ -131,7 +131,7 @@ func (a *ASR) Hold(ctx context.Context) (func(), error) {
@@ -458,12 +467,484 @@ index 0d8bc08..2172cca 100644
  func (a *ASR) Caps() asr.Caps {
  	context := a.spec.ASR.ContextTerms > 0
 -	return asr.Caps{Stream: true, File: true, Prompt: context, Hints: context}
-+	return asr.Caps{Stream: !a.rt.cfg.FinalOnly, File: true, Prompt: context, Hints: context}
++	return asr.Caps{Stream: true, File: true, RecoverFile: a.rt.cfg.Snapdragon, Prompt: context, Hints: context}
  }
  
  // Transcribe is a Final over a whole recording.
+diff --git a/Voxt/internal/omni/cumulative.go b/Voxt/internal/omni/cumulative.go
+new file mode 100644
+index 0000000..8aad2b2
+--- /dev/null
++++ b/Voxt/internal/omni/cumulative.go
+@@ -0,0 +1,147 @@
++package omni
++
++import (
++	"cmp"
++	"crypto/rand"
++	"time"
++
++	"github.com/sgl-project/sglang-omni/Voxt/internal/asr"
++)
++
++// The Qwen streaming reference updates on two-second audio boundaries.
++const previewChunkBytes = 2 * sampleRate * 2
++
++type previewRequest struct {
++	session  string
++	step     int
++	previous string
++	final    bool
++}
++
++type previewMetadata struct {
++	Raw                   *string `json:"preview_raw"`
++	InputPrepareMS        float64 `json:"input_prepare_ms"`
++	AudioEncoderUS        int64   `json:"audio_encoder_us"`
++	PrefillOtherMS        float64 `json:"prefill_other_ms"`
++	SlotGenerationMS      float64 `json:"slot_generation_ms"`
++	PromptPositions       int     `json:"prompt_positions"`
++	PromptCachedPositions int     `json:"prompt_cached_positions"`
++	PreviousTokens        int     `json:"previous_token_count"`
++	PrefixTokens          int     `json:"prefix_token_count"`
++	EncoderCacheHits      int     `json:"encoder_cache_hits"`
++	EncoderCacheMisses    int     `json:"encoder_cache_misses"`
++}
++
++// A single worker owns the last successful hypothesis. A one-element wake
++// channel and the append-only recording coalesce late microphone updates
++// without dropping audio or queuing obsolete transcripts.
++func (s *live) cumulativePreview() {
++	id := s.req.SessionID
++	if id == "" {
++		id = rand.Text()
++	}
++	next := previewRequest{session: id}
++	var result finalResult
++	covered, attempted := 0, 0
++	segment, consumed := 0, 0
++	var committed []string
++	tuning := s.a.spec.ASR
++	limit := int(tuning.ChunkSeconds*sampleRate) * 2
++	language := s.language
++	for {
++		select {
++		case <-s.ctx.Done():
++			s.end(asr.Event{Kind: asr.EventError, Err: asr.NetError(s.ctx, Provider, s.ctx.Err())})
++			return
++		case <-s.tick:
++		}
++		s.mu.Lock()
++		pcm, finished := s.audio, s.finished
++		s.mu.Unlock()
++		// A failed request is retried when another whole chunk arrives, or
++		// immediately on Finish, even if its quiet boundary stays the same.
++		available := len(pcm) / previewChunkBytes * previewChunkBytes
++		if !finished && available <= attempted {
++			continue
++		}
++		attempted = available
++		// Finish a bounded segment at a quiet point before the next segment.
++		// Never cut behind an already decoded prefix. Even a cold model that
++		// gets the entire recording at once processes it in bounded windows.
++		seal := len(pcm) > limit || len(pcm) == limit && !finished
++		if seal {
++			from := max(covered/2, limit/2-samplesOf(tuning.CutSearch))
++			window := samplesOf(tuning.CutWindow)
++			cut := limit / 2
++			if cut-from > window {
++				cut = quietest(pcm, from, cut, window)
++			}
++			pcm = pcm[:cut*2]
++		} else if !finished {
++			pcm = pcm[:available]
++		}
++		if len(pcm) > covered {
++			next.final = finished || seal
++			duration := asr.Duration(pcm, sampleRate)
++			request := finalRequest{pcm: pcm, language: language, context: s.bias.context,
++				maxTokens: s.a.spec.ASR.tokenBudget(duration), layout: s.a.spec.ASR.AudioLayout,
++				cumulative: &next, preview: !finished}
++			started := time.Now()
++			r, err := transcribe(s.ctx, s.l, request, s.a.rt.cfg.StallTimeout)
++			if err == nil && r.previewMeta.Raw == nil {
++				err = &asr.Error{Kind: asr.KindProtocol, Provider: Provider, Detail: "the local server did not return streaming preview state"}
++			}
++			if err == nil && r.length {
++				err = &asr.Error{Kind: asr.KindServer, Provider: Provider, Detail: "streaming decode reached the token limit", Retryable: true}
++			}
++			if err != nil {
++				if finished || s.ctx.Err() != nil {
++					s.end(asr.Event{Kind: asr.EventError, Err: err})
++					return
++				}
++				s.a.rt.logf("warning", "stream session=%s step=%d preview failed: %v", id, next.step, err)
++				continue // the next update retries from the last successful hypothesis
++			}
++			m := r.previewMeta
++			s.a.rt.logf("info", "stream session=%s step=%d final=%t audio_ms=%d request_ms=%d input_prepare_ms=%.2f audio_encoder_us=%d prefill_other_ms=%.2f slot_generation_ms=%.2f prompt_positions=%d prompt_cached_positions=%d generated_token_count=%d previous_token_count=%d prefix_token_count=%d encoder_cache_hits=%d encoder_cache_misses=%d segment=%d offset_ms=%d",
++				id, next.step, finished && !seal, duration.Milliseconds(), time.Since(started).Milliseconds(), m.InputPrepareMS,
++				m.AudioEncoderUS, m.PrefillOtherMS, m.SlotGenerationMS, m.PromptPositions, m.PromptCachedPositions,
++				r.tokens, m.PreviousTokens, m.PrefixTokens, m.EncoderCacheHits, m.EncoderCacheMisses, segment, int64(consumed)*1000/(sampleRate*2))
++			covered, result = len(pcm), r
++			next.previous = *m.Raw
++			next.step++
++			s.mu.Lock()
++			if !s.finished {
++				s.previewed = consumed + covered
++				old := s.asm.text()
++				text, _ := s.asm.apply(0, 0, joinParts(append(committed, result.text)), false)
++				if text != old {
++					s.emit(asr.Event{Kind: asr.EventPartial, Text: text})
++				}
++			}
++			s.mu.Unlock()
++		}
++		if seal {
++			committed = append(committed, result.text)
++			consumed += len(pcm)
++			language = cmp.Or(language, result.language)
++			segment++
++			next = previewRequest{session: id + "-" + itoa(segment)}
++			covered, attempted, result = 0, 0, finalResult{}
++			s.mu.Lock()
++			s.audio = s.audio[len(pcm):]
++			select {
++			case s.tick <- struct{}{}:
++			default:
++			}
++			s.mu.Unlock()
++			continue
++		}
++		if finished {
++			res := asr.Result{Text: joinParts(append(committed, result.text)), Lang: cmp.Or(result.language, language),
++				Duration: time.Duration((consumed+len(pcm))/2) * time.Second / sampleRate, Model: s.a.spec.ID}
++			s.end(asr.Event{Kind: asr.EventFinal, Text: res.Text, Result: res})
++			return
++		}
++	}
++}
+diff --git a/Voxt/internal/omni/cumulative_test.go b/Voxt/internal/omni/cumulative_test.go
+new file mode 100644
+index 0000000..6da71ae
+--- /dev/null
++++ b/Voxt/internal/omni/cumulative_test.go
+@@ -0,0 +1,178 @@
++package omni
++
++import (
++	"bytes"
++	"context"
++	"encoding/base64"
++	"encoding/binary"
++	"fmt"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/sgl-project/sglang-omni/Voxt/internal/asr"
++	"github.com/sgl-project/sglang-omni/Voxt/internal/omni/omnitest"
++)
++
++func TestCumulativePreview(t *testing.T) {
++	makeStream := func(t *testing.T) (*fake, asr.Stream) {
++		f := newFake(t, omnitest.Opts{Text: "修订{n}", Delay: 100 * time.Millisecond}, func(c *Config) { c.Snapdragon = true })
++		a := f.asr(t, ASRAccurate)
++		if !a.Caps().Stream {
++			t.Fatal("the packaged local provider must advertise live text")
++		}
++		st, err := a.Open(t.Context(), asr.StreamRequest{SessionID: "recording1", SampleRate: sampleRate, Prompt: "hint"})
++		if err != nil {
++			t.Fatal(err)
++		}
++		t.Cleanup(st.Close)
++		return f, st
++	}
++	send := func(t *testing.T, st asr.Stream, size int) {
++		if err := st.Send(make([]byte, size)); err != nil {
++			t.Fatal(err)
++		}
++	}
++	partial := func(t *testing.T, st asr.Stream, want string) {
++		t.Helper()
++		select {
++		case e := <-st.Events():
++			if e.Kind != asr.EventPartial || e.Text != want {
++				t.Fatalf("expected %q replacement, got %+v", want, e)
++			}
++		case <-time.After(5 * time.Second):
++			t.Fatal("no preview while recording")
++		}
++	}
++	finish := func(t *testing.T, st asr.Stream, want string) {
++		t.Helper()
++		if err := st.Finish(); err != nil {
++			t.Fatal(err)
++		}
++		if err := st.Finish(); err != nil {
++			t.Fatal(err)
++		}
++		ev := drain(t, st)
++		if len(ev) != 1 || ev[0].Kind != asr.EventFinal || ev[0].Text != want {
++			t.Fatalf("final %+v", ev)
++		}
++	}
++	t.Run("late decoder coalesces to newest whole chunk and flushes tail", func(t *testing.T) {
++		f, st := makeStream(t)
++		send(t, st, previewChunkBytes)
++		eventually(t, "first request", func() bool { return len(f.records("final")) == 1 })
++		// The first request is still in flight as another four chunks and a tail arrive.
++		for range 4 {
++			send(t, st, previewChunkBytes)
++		}
++		send(t, st, 222)
++		partial(t, st, "修订1")
++		partial(t, st, "修订2")
++		finish(t, st, "修订3")
++		r := f.records("final")
++		if len(r) != 3 {
++			t.Fatalf("%d requests, wanted 3", len(r))
++		}
++		for i, size := range []int{previewChunkBytes, 5 * previewChunkBytes, 5*previewChunkBytes + 222} {
++			m := r[i].Fields
++			if r[i].Samples != size/2 || m["preview_session"] != "recording1" || m["preview_step"] != itoa(i) ||
++				m["previous_raw"] != []string{"", "language Chinese<asr_text>修订1", "language Chinese<asr_text>修订2"}[i] ||
++				(m["preview_final"] == "true") != (i == 2) || m["language"] != "" || m["prompt"] != "hint" {
++				t.Fatalf("step %d: %+v", i, r[i])
++			}
++		}
++	})
++	t.Run("no new samples reuses in-flight result", func(t *testing.T) {
++		f, st := makeStream(t)
++		send(t, st, previewChunkBytes)
++		eventually(t, "in-flight request", func() bool { return len(f.records("final")) == 1 })
++		finish(t, st, "修订1")
++		if len(f.records("final")) != 1 {
++			t.Fatal("redundant offline pass")
++		}
++	})
++	t.Run("short capture flushes once", func(t *testing.T) {
++		f, st := makeStream(t)
++		send(t, st, 1024)
++		finish(t, st, "修订1")
++		r := f.records("final")
++		if len(r) != 1 || r[0].Samples != 512 || r[0].Fields["preview_final"] != "true" || r[0].Fields["preview_step"] != "0" {
++			t.Fatal(r)
++		}
++	})
++	t.Run("empty capture does not request audio", func(t *testing.T) {
++		f, st := makeStream(t)
++		finish(t, st, "")
++		if len(f.records("final")) != 0 {
++			t.Fatal("requested empty audio")
++		}
++	})
++}
++
++func TestCumulativeCancelInFlight(t *testing.T) {
++	f := newFake(t, omnitest.Opts{Mode: omnitest.ModeStall}, func(c *Config) { c.Snapdragon = true })
++	a := f.asr(t, ASRAccurate)
++	ctx, cancel := context.WithCancel(t.Context())
++	defer cancel()
++	st, err := a.Open(ctx, asr.StreamRequest{})
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer st.Close()
++	if err := st.Send(make([]byte, previewChunkBytes)); err != nil {
++		t.Fatal(err)
++	}
++	eventually(t, "pending request", func() bool { return len(f.records("final")) == 1 })
++	cancel()
++	e := drain(t, st)
++	if len(e) != 1 || e[0].Kind != asr.EventError {
++		t.Fatalf("cancelled events %+v", e)
++	}
++}
++
++// A cold model can get hours of already recorded audio in one Send. Each
++// window is bounded and the final text covers each source sample once.
++func TestCumulativeLongRecording(t *testing.T) {
++	f := newFake(t, omnitest.Opts{Text: "part{n}", RecordAudio: true}, func(c *Config) { c.Snapdragon = true })
++	a := f.asr(t, ASRAccurate)
++	st, err := a.Open(t.Context(), asr.StreamRequest{SessionID: "long"})
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer st.Close()
++	pcm := make([]byte, (125*sampleRate+37)*2)
++	for i := 0; i < len(pcm)/2; i++ {
++		binary.LittleEndian.PutUint16(pcm[i*2:], uint16(i*31337))
++	}
++	if err := st.Send(pcm); err != nil {
++		t.Fatal(err)
++	}
++	if err := st.Finish(); err != nil {
++		t.Fatal(err)
++	}
++	events := drain(t, st)
++	records := f.records("final")
++	var recovered []byte
++	var parts []string
++	var lastSession string
++	for i, r := range records {
++		key := r.Fields["preview_session"]
++		if key == lastSession || r.Fields["previous_raw"] != "" || r.Fields["preview_step"] != "0" ||
++			r.Samples > sampleRate*60 || r.Fields["preview_final"] != "true" {
++			t.Fatalf("request %d reused state or exceeded limit: %d samples, session %s", i, r.Samples, key)
++		}
++		block, err := base64.StdEncoding.DecodeString(r.Audio)
++		if err != nil {
++			t.Fatal(err)
++		}
++		recovered = append(recovered, block...)
++		lastSession = key
++		parts = append(parts, fmt.Sprintf("part%d", i+1))
++	}
++	if len(records) < 3 || !bytes.Equal(recovered, pcm) {
++		t.Fatalf("split %d samples among %d requests; recovered %d", len(pcm)/2, len(records), len(recovered)/2)
++	}
++	if len(events) != 1 || events[0].Kind != asr.EventFinal || events[0].Text != strings.Join(parts, " ") || events[0].Result.Duration != asr.Duration(pcm, sampleRate) {
++		t.Fatalf("final events %+v", events)
++	}
++}
+diff --git a/Voxt/internal/omni/final.go b/Voxt/internal/omni/final.go
+index e1f43b8..0696e05 100644
+--- a/Voxt/internal/omni/final.go
++++ b/Voxt/internal/omni/final.go
+@@ -28,12 +28,13 @@ var loopback = &http.Client{Transport: &http.Transport{
+ 
+ // finalRequest is one request of a Final.
+ type finalRequest struct {
+-	pcm       []byte // PCM16 mono at 16 kHz
+-	language  string // "" detects
+-	context   string
+-	maxTokens int
+-	layout    string
+-	preview   bool // a provisional request with faster disconnect detection
++	pcm        []byte // PCM16 mono at 16 kHz
++	language   string // "" detects
++	context    string
++	maxTokens  int
++	layout     string
++	cumulative *previewRequest
++	preview    bool // a provisional request with faster disconnect detection
+ }
+ 
+ // finalResult is a request's answer.
+@@ -42,6 +43,7 @@ type finalResult struct {
+ 	tokens         int    // generated
+ 	language       string // detected (or the hint), "" when none
+ 	length         bool   // the budget ended it
++	previewMeta    previewMetadata
+ 	windowTexts    []string
+ 	verifyRounds   int
+ 	proposedDraft  int
+@@ -78,6 +80,14 @@ func (r finalRequest) body(model string) (*bytes.Buffer, string) {
+ 	field("stop_at_end_of_text", "true")
+ 	field("stop_on_token_loop", "true")
+ 	field("include_generation_metadata", "true")
++	if p := r.cumulative; p != nil {
++		field("preview_session", p.session)
++		field("preview_step", itoa(p.step))
++		field("previous_raw", p.previous)
++		if p.final {
++			field("preview_final", "true")
++		}
++	}
+ 	if r.preview {
+ 		field("preview", "true")
+ 	}
+@@ -174,6 +184,7 @@ func parseEvent(payload string) (*finalResult, error) {
+ 			Text    string  `json:"text"`
+ 		} `json:"segments"`
+ 		Metadata *struct {
++			previewMetadata
+ 			Tokens         *int     `json:"generated_token_count"`
+ 			Language       *string  `json:"language"`
+ 			Finish         string   `json:"finish_reason"`
+@@ -202,6 +213,7 @@ func parseEvent(payload string) (*finalResult, error) {
+ 			}
+ 			r.tokens, r.length = *m.Tokens, m.Finish == "length"
+ 			r.windowTexts = m.WindowTexts
++			r.previewMeta = m.previewMetadata
+ 			r.verifyRounds = m.VerifyRounds
+ 			r.proposedDraft = m.ProposedDraft
+ 			r.acceptedDraft = m.AcceptedDraft
+diff --git a/Voxt/internal/omni/live.go b/Voxt/internal/omni/live.go
+index ee5c0a2..f64b01a 100644
+--- a/Voxt/internal/omni/live.go
++++ b/Voxt/internal/omni/live.go
+@@ -84,7 +84,7 @@ type live struct {
+ func openLive(ctx context.Context, a *ASR, l *lease, req asr.StreamRequest) (*live, error) {
+ 	hint := a.spec.languageHint(req.Lang)
+ 	var conn *websocket.Conn
+-	if a.spec.ASR.Realtime {
++	if a.spec.ASR.Realtime && !a.rt.cfg.Snapdragon {
+ 		ep := l.endpoint()
+ 		u := url.URL{Scheme: "ws", Host: ep.host + ":" + strconv.Itoa(ep.port), Path: "/v1/realtime",
+ 			RawQuery: url.Values{"intent": {"transcription"}, "model": {ep.model}}.Encode()}
+@@ -122,7 +122,7 @@ func openLive(ctx context.Context, a *ASR, l *lease, req asr.StreamRequest) (*li
+ 				return nil, &asr.Error{Kind: asr.KindProtocol, Provider: Provider, Code: ev.code(), Detail: "the live session was refused"}
+ 			}
+ 		}
+-	} else {
++	} else if !a.rt.cfg.Snapdragon {
+ 		a.rt.logf("info", "%s: live session with language hint %q, previewed by Final requests", a.spec.ID, hint)
+ 	}
+ 	sctx, cancel := context.WithCancel(ctx)
+@@ -137,6 +137,9 @@ func openLive(ctx context.Context, a *ASR, l *lease, req asr.StreamRequest) (*li
+ 		}
+ 		go s.write()
+ 		go s.read()
++	} else if a.rt.cfg.Snapdragon {
++		s.tick = make(chan struct{}, 1)
++		go s.cumulativePreview()
+ 	} else {
+ 		s.tick = make(chan struct{}, 1)
+ 		previewContext, cancelPreview := context.WithCancel(sctx)
+@@ -144,7 +147,7 @@ func openLive(ctx context.Context, a *ASR, l *lease, req asr.StreamRequest) (*li
+ 		go s.previewBatch(previewContext)
+ 	}
+ 	// With LiveResult the socket's text is the result: no Final to shorten.
+-	if a.spec.ASR.PiecesAfter > 0 && !(req.LiveResult && conn != nil) {
++	if !a.rt.cfg.Snapdragon && a.spec.ASR.PiecesAfter > 0 && !(req.LiveResult && conn != nil) {
+ 		s.pc = &pieces{wake: make(chan struct{}, 1), exited: make(chan struct{})}
+ 		go s.recognisePieces(s.language, s.bias)
+ 	}
+@@ -361,6 +364,16 @@ func (s *live) Finish() error {
+ 		return nil
+ 	}
+ 	s.finished = true
++	if s.a.rt.cfg.Snapdragon {
++		// A single worker owns the hypothesis and its matching audio offset.
++		// Let even an in-flight request finish: it may already cover the end.
++		select {
++		case s.tick <- struct{}{}:
++		default:
++		}
++		s.mu.Unlock()
++		return nil
++	}
+ 	pcm := s.audio
+ 	if s.cancelBatchPreview != nil {
+ 		s.cancelBatchPreview()
+diff --git a/Voxt/internal/omni/omnitest/server.go b/Voxt/internal/omni/omnitest/server.go
+index c969552..39901a3 100644
+--- a/Voxt/internal/omni/omnitest/server.go
++++ b/Voxt/internal/omni/omnitest/server.go
+@@ -179,6 +179,9 @@ func final(o Opts, w http.ResponseWriter, r *http.Request) {
+ 		finish = "length"
+ 	}
+ 	metadata := map[string]any{"generated_token_count": 10, "language": language, "finish_reason": finish}
++	if _, ok := fields["preview_step"]; ok {
++		metadata["preview_raw"] = "language Chinese<asr_text>" + text
++	}
+ 	if o.WindowTexts != nil {
+ 		metadata["window_texts"] = o.WindowTexts
+ 	}
 diff --git a/Voxt/internal/omni/process.go b/Voxt/internal/omni/process.go
-index 09cc2ac..2c45f03 100644
+index 09cc2ac..3a9b1c9 100644
 --- a/Voxt/internal/omni/process.go
 +++ b/Voxt/internal/omni/process.go
 @@ -15,6 +15,8 @@ import (
@@ -479,7 +960,7 @@ index 09cc2ac..2c45f03 100644
  			}
  		}
  	}
-+	if cfg.FinalOnly {
++	if cfg.Snapdragon {
 +		if value := os.Getenv("VOXT_AUDIO_BACKEND"); value != "" {
 +			args = append(args, "--audio-backend", value)
 +		}
@@ -501,18 +982,283 @@ index 09cc2ac..2c45f03 100644
  	out, _ := cmd.CombinedOutput()
  	return strings.Contains(string(out), "--cache-limit-mb must")
 diff --git a/Voxt/internal/omni/runtime.go b/Voxt/internal/omni/runtime.go
-index 93e9201..88db9eb 100644
+index 93e9201..6b9a576 100644
 --- a/Voxt/internal/omni/runtime.go
 +++ b/Voxt/internal/omni/runtime.go
 @@ -38,6 +38,8 @@ const (
  type Config struct {
  	// Binary is qwen3_asr_server (Locate finds it).
  	Binary string
-+	// FinalOnly runs a GGUF backend that accepts finished recordings.
-+	FinalOnly bool
++	// Snapdragon runs the packaged GGUF backend with cumulative audio and a revisable text prefix.
++	Snapdragon bool
  	// Env is added to the servers' environment (VoxtNew's, without the
  	// dynamic loader's DYLD_ settings).
  	Env []string
+diff --git a/Voxt/internal/session/recovery_test.go b/Voxt/internal/session/recovery_test.go
+index 0d756e6..ed2a448 100644
+--- a/Voxt/internal/session/recovery_test.go
++++ b/Voxt/internal/session/recovery_test.go
+@@ -1,6 +1,7 @@
+ package session
+ 
+ import (
++	"bytes"
+ 	"context"
+ 	"errors"
+ 	"os"
+@@ -307,3 +308,63 @@ func TestRetry(t *testing.T) {
+ func containsText(req llm.Request, text string) bool {
+ 	return len(req.Messages) > 0 && strings.Contains(req.Messages[len(req.Messages)-1].Content, text)
+ }
++
++type recoverableFileProvider struct {
++	*fakeStreamer
++	*fakeFile
++}
++
++func (*recoverableFileProvider) Caps() asr.Caps {
++	return asr.Caps{Stream: true, File: true, RecoverFile: true}
++}
++
++func TestFileRecoveryUsesCompleteOriginalRecording(t *testing.T) {
++	failed := &asr.Error{Kind: asr.KindServer, Detail: "simulated request failure"}
++	for _, tc := range []struct {
++		name        string
++		stream      *fakeStreamer
++		fallbackErr error
++	}{
++		{"open fails", &fakeStreamer{openErr: failed}, nil},
++		{"live connection fails", &fakeStreamer{errAfter: 1}, nil},
++		{"tail fails", &fakeStreamer{finalErr: failed}, nil},
++		{"tail deadline", &fakeStreamer{hang: true}, nil},
++		{"both paths fail", &fakeStreamer{finalErr: failed}, failed},
++	} {
++		t.Run(tc.name, func(t *testing.T) {
++			p := &recoverableFileProvider{tc.stream, &fakeFile{text: "full audio", err: tc.fallbackErr}}
++			h := newHarness(t, p, nil, func(_ *Config, s *settings.Settings) {
++				s.Audio.Clean.Off, s.Audio.VAD.Off = true, true
++				s.Features.Transcribe.Enhance = false
++			})
++			if tc.stream.hang {
++				h.m.cfg.ASRTimeout, h.m.cfg.ASRPerSecond = 120*time.Millisecond, time.Nanosecond
++			}
++			// Mimic a final non-100ms capture packet (the WASAPI stop drain).
++			full := append(bytes.Repeat(frame, 6), frame[:98]...)
++			h.audio.file, h.audio.drained = full, make(chan struct{})
++			id := h.start()
++			select {
++			case <-h.audio.drained:
++			case <-time.After(3 * time.Second):
++				t.Fatal("capture stopped before trailing audio")
++			}
++			h.m.Stop(id)
++			end := h.rec.wait(t)
++			if p.fakeFile.calls != 1 || !bytes.Equal(p.fakeFile.audio, full) {
++				t.Fatalf("file attempts %d, audio %d/%d bytes", p.fakeFile.calls, len(p.fakeFile.audio), len(full))
++			}
++			es := h.hist.all()
++			if len(es) != 1 {
++				t.Fatalf("history entries %d", len(es))
++			}
++			if tc.fallbackErr != nil {
++				if end.State != Failed || !end.Recording || len(h.text.pastes()) != 0 {
++					t.Fatalf("incomplete preview committed or retry audio missing: %+v", end)
++				}
++			} else if end.State != Done || end.Raw != "full audio" || !slices.Equal(h.text.pastes(), []string{"full audio"}) {
++				t.Fatalf("state %s raw %q, pastes %q", end.State, end.Raw, h.text.pastes())
++			}
++		})
++	}
++}
+diff --git a/Voxt/internal/session/run_audio.go b/Voxt/internal/session/run_audio.go
+index 09ea7e7..8bf57e1 100644
+--- a/Voxt/internal/session/run_audio.go
++++ b/Voxt/internal/session/run_audio.go
+@@ -156,7 +156,7 @@ func (r *run) feed(st asr.Stream) chan streamEnd {
+ 				}
+ 				if gate != nil {
+ 					r.noteGate(gate)
+-					if !gate.Open() {
++					if !gate.Open() || r.svc.ASR.Caps().RecoverFile && !gate.Heard() {
+ 						end <- streamEnd{silent: true}
+ 						return
+ 					}
+@@ -180,6 +180,7 @@ func (r *run) feed(st asr.Stream) chan streamEnd {
+ 	}()
+ 	go func() {
+ 		events := st.Events()
++		firstPreview := true
+ 		for {
+ 			select {
+ 			case ev, ok := <-events:
+@@ -191,6 +192,13 @@ func (r *run) feed(st asr.Stream) chan streamEnd {
+ 				case asr.EventPartial:
+ 					text := ev.Text
+ 					r.m.update(r, func(s *Snapshot) { s.Partial = text })
++					if firstPreview && strings.TrimSpace(text) != "" {
++						snap := r.m.snapshot(r)
++						if snap.State == Recording {
++							r.logf("info", "stream first_preview_ms=%d", r.now().Sub(snap.StartedAt).Milliseconds())
++							firstPreview = false
++						}
++					}
+ 					r.hearPartial(text)
+ 				case asr.EventPiece:
+ 					r.hearPiece(ev.Text)
+diff --git a/Voxt/internal/session/run_listen.go b/Voxt/internal/session/run_listen.go
+index e85cffd..2d7c18a 100644
+--- a/Voxt/internal/session/run_listen.go
++++ b/Voxt/internal/session/run_listen.go
+@@ -151,6 +151,8 @@ func (r *run) listen() (string, bool) {
+ 		said     string
+ 		endPause <-chan time.Time
+ 	)
++	streamCtx, cancelStream := context.WithCancel(r.ctx)
++	defer cancelStream()
+ 	open := func() chan openResult {
+ 		st, ok := r.streamer()
+ 		if !ok {
+@@ -163,7 +165,7 @@ func (r *run) listen() (string, bool) {
+ 		}
+ 		ch := make(chan openResult, 1)
+ 		go func() {
+-			s, err := st.Open(r.ctx, asr.StreamRequest{SampleRate: asr.SampleRate, Lang: r.speechLang(), Hints: r.hints(), Prompt: r.speechContext(), LiveResult: r.settings.Audio.LiveResult})
++			s, err := st.Open(streamCtx, asr.StreamRequest{SessionID: r.id, SampleRate: asr.SampleRate, Lang: r.speechLang(), Hints: r.hints(), Prompt: r.speechContext(), LiveResult: r.settings.Audio.LiveResult})
+ 			ch <- openResult{s, err}
+ 		}()
+ 		return ch
+@@ -214,6 +216,11 @@ func (r *run) listen() (string, bool) {
+ 		case o := <-openDone:
+ 			openDone = nil
+ 			if o.err != nil {
++				if r.svc.ASR.Caps().RecoverFile {
++					r.setOpening(false)
++					early = &streamEnd{err: o.err}
++					continue // keep recording until Stop, then retry the original audio
++				}
+ 				// As after Stop: what was recorded is kept, to Retry.
+ 				r.recognitionFailed = true
+ 				r.endFailed(r.asrProblem(o.err), nil)
+@@ -228,7 +235,7 @@ func (r *run) listen() (string, bool) {
+ 			r.noteWait()
+ 		case e := <-finals:
+ 			finals = nil
+-			if e.err != nil {
++			if e.err != nil && !r.svc.ASR.Caps().RecoverFile {
+ 				r.endFailed(r.asrProblem(e.err), stream)
+ 				return "", false
+ 			}
+@@ -316,12 +323,19 @@ func (r *run) listen() (string, bool) {
+ 	var res asr.Result
+ 	var err error
+ 	salvaged := ""
+-	if _, ok := r.streamer(); ok {
++	_, streaming := r.streamer()
++	useFile := !streaming
++	recoverFile := r.svc.ASR.Caps().RecoverFile
++	if streaming {
+ 		for openDone != nil {
+ 			select {
+ 			case o := <-openDone:
+ 				openDone = nil
+ 				if o.err != nil {
++					if recoverFile {
++						early = &streamEnd{err: o.err}
++						continue
++					}
+ 					r.recognitionFailed = true
+ 					r.endFailed(r.asrProblem(o.err), nil)
+ 					return "", false
+@@ -334,6 +348,11 @@ func (r *run) listen() (string, bool) {
+ 				r.waitDue.Store(true)
+ 				r.noteWait()
+ 			case <-actx.Done():
++				if recoverFile {
++					openDone = nil
++					early = &streamEnd{err: r.ctxErr(actx)}
++					continue
++				}
+ 				r.recognitionFailed = true
+ 				r.endFailed(r.timeoutProblem(actx), nil)
+ 				return "", false
+@@ -342,7 +361,7 @@ func (r *run) listen() (string, bool) {
+ 		silent := false
+ 		switch {
+ 		case early != nil:
+-			res, silent = early.res, early.silent
++			res, err, silent = early.res, early.err, early.silent
+ 		default:
+ 			select {
+ 			case e := <-finals:
+@@ -351,11 +370,36 @@ func (r *run) listen() (string, bool) {
+ 				err = r.ctxErr(actx)
+ 			}
+ 		}
+-		if err != nil {
++		useFile = recoverFile && (err != nil || silent)
++		if err != nil && !useFile {
+ 			salvaged = r.salvage(stream)
+ 		}
+-		stream.Close()
+-		if silent {
++		if stream != nil {
++			stream.Close()
++		}
++		cancelStream()
++		if useFile {
++			r.setOpening(false)
++			if r.ctx.Err() != nil {
++				r.endCancelled(nil)
++				return "", false
++			}
++			if err != nil {
++				r.logf("warning", "stream final failed: retrying the original recording in bounded chunks: %v", err)
++			}
++			// A stream that used up its deadline gets one separately bounded
++			// attempt on the original PCM; cancellation bounds both attempts.
++			acancel()
++			var cancelFile context.CancelFunc
++			actx, cancelFile = context.WithTimeout(r.ctx, r.asrLimit)
++			defer cancelFile()
++		}
++		if !silent && err == nil {
++			if stopped := r.m.snapshot(r).StoppedAt; !stopped.IsZero() {
++				r.logf("info", "stream stop_to_final_ms=%d", r.now().Sub(stopped).Milliseconds())
++			}
++		}
++		if silent && !useFile {
+ 			// The gate held the whole recording: no speech, nothing sent.
+ 			r.logf("info", "no speech in %v: nothing sent to %s", audioLen.Round(time.Millisecond), r.svc.ASRInfo.ID)
+ 			r.recognitionFailed = true
+@@ -363,7 +407,13 @@ func (r *run) listen() (string, bool) {
+ 			r.finish(Done, &Problem{Code: ProblemNoSpeech}, "", finishOpts{})
+ 			return "", false
+ 		}
+-	} else if ft, ok := r.svc.ASR.(asr.FileTranscriber); ok {
++	}
++	if useFile {
++		ft, ok := r.svc.ASR.(asr.FileTranscriber)
++		if !ok {
++			r.fail(ProblemOf(&asr.Error{Kind: asr.KindConfig, Detail: "the speech model cannot transcribe the saved recording"}))
++			return "", false
++		}
+ 		upload, speech := r.prepare(pcm)
+ 		if !speech {
+ 			r.logf("info", "no speech in %v: not sent to %s", audioLen.Round(time.Millisecond), r.svc.ASRInfo.ID)
+@@ -378,8 +428,11 @@ func (r *run) listen() (string, bool) {
+ 		if err != nil && actx.Err() != nil {
+ 			err = r.ctxErr(actx)
+ 		}
+-	} else {
+-		err = &asr.Error{Kind: asr.KindConfig, Detail: "the speech model neither takes a whole recording nor streams"}
++		if streaming && err == nil {
++			if stopped := r.m.snapshot(r).StoppedAt; !stopped.IsZero() {
++				r.logf("info", "stream stop_to_final_ms=%d file_recovery=true", r.now().Sub(stopped).Milliseconds())
++			}
++		}
+ 	}
+ 	if r.cancelled.Load() {
+ 		r.endCancelled(nil)
 diff --git a/Voxt/internal/settings/settings.go b/Voxt/internal/settings/settings.go
 index df2b570..a044893 100644
 --- a/Voxt/internal/settings/settings.go
@@ -764,7 +1510,7 @@ index cc7f783..255be5e 100644
  		log.Fatal(err)
  	}
 diff --git a/Voxt/models_omni.go b/Voxt/models_omni.go
-index 6cbe87f..c676074 100644
+index 6cbe87f..dbec6e9 100644
 --- a/Voxt/models_omni.go
 +++ b/Voxt/models_omni.go
 @@ -69,7 +69,7 @@ func (a *app) omniRuntime() (*omni.Runtime, error) {
@@ -772,10 +1518,48 @@ index 6cbe87f..c676074 100644
  	}
  	speech := keepIdle(a.keepSetting()) // models_keep.go
 -	a.omniRT = omniNewRuntime(omni.Config{Binary: bin, Log: a.omniLog, IdleTimeout: speech,
-+	a.omniRT = omniNewRuntime(omni.Config{Binary: bin, FinalOnly: os.Getenv("VOXT_SNAPDRAGON_MODELS") != "", Log: a.omniLog, IdleTimeout: speech,
++	a.omniRT = omniNewRuntime(omni.Config{Binary: bin, Snapdragon: os.Getenv("VOXT_SNAPDRAGON_MODELS") != "", Log: a.omniLog, IdleTimeout: speech,
  		OnModel: a.modelEvents(workerOmni), BeforeLoad: a.beforeLoad()}) // family_runtime.go
  	return a.omniRT, nil
  }
+diff --git a/Voxt/models_omni_test.go b/Voxt/models_omni_test.go
+index e439926..b96798f 100644
+--- a/Voxt/models_omni_test.go
++++ b/Voxt/models_omni_test.go
+@@ -320,3 +320,33 @@ func TestWarmSpeech(t *testing.T) {
+ 		t.Errorf("after the helper started again: %d and %d launches", launched(models.ASRFast), launched(models.ASRAccurate))
+ 	}
+ }
++
++// An existing desktop profile need not opt into LiveResult to get text while
++// speaking. Exercise the model library, helper, session, pill and insertion.
++func TestPackagedStreamingOverlay(t *testing.T) {
++	files := t.TempDir()
++	for _, name := range []string{"target.gguf", "mmproj.gguf", "draft-4.gguf"} {
++		if err := os.WriteFile(filepath.Join(files, name), []byte("model"), 0600); err != nil {
++			t.Fatal(err)
++		}
++	}
++	t.Setenv("VOXT_SNAPDRAGON_MODELS", files)
++	requestLog := fakeOmni(t, omnitest.Opts{Text: "本地听写{n}"})
++	a := newSessionApp(t, script(t, hotkeyLine(0, "transcribe/0", proto.PhaseTrigger)), func(*settings.Settings) {}, realLocal{hub: t.TempDir()})
++	a.pump("a visible live hypothesis", func() bool {
++		return a.sess.State == session.Recording && a.ov.projection.view.Mode == ovRecording &&
++			strings.HasPrefix(a.ov.projection.view.Pill.LiveText, "本地听写")
++	})
++	if len(a.pasted()) > 0 || len(a.history()) > 0 {
++		t.Fatal("provisional text was committed during recording")
++	}
++	a.hotkeyFired(proto.HotkeyEventParams{Binding: "transcribe/0", Phase: proto.PhaseTrigger, Generation: a.hotkeyGen})
++	a.pump("one committed transcript", func() bool { return a.sess.State.Ended() })
++	if a.sess.State != session.Done || len(a.pasted()) != 1 || len(a.history()) != 1 || a.pasted()[0].Text != a.sess.Raw {
++		t.Fatalf("final %s raw=%q entries=%d paste=%+v", a.sess.State, a.sess.Raw, len(a.history()), a.pasted())
++	}
++	req := omnitest.Of(omnitest.Records(requestLog), "final")
++	if len(req) < 1 || req[0].Fields["preview_step"] != "0" {
++		t.Fatalf("requests: %+v", req)
++	}
++}
 diff --git a/Voxt/onboarding_try_state.go b/Voxt/onboarding_try_state.go
 index 8079b94..5ddfb73 100644
 --- a/Voxt/onboarding_try_state.go

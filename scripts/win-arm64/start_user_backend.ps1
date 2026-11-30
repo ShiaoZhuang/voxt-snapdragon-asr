@@ -20,23 +20,9 @@ $manifestPath = Join-Path $product 'verify_native_manifest.json'
 if (!(Test-Path -LiteralPath $manifestPath -PathType Leaf)) {
     throw "The verified native HTP build is missing at $product. Use -BuildDirectory to select the existing win-arm64-native build."
 }
-$native = Get-Content -LiteralPath $manifestPath -Encoding UTF8 -Raw | ConvertFrom-Json
 $lock = Get-Content -LiteralPath (Join-Path $source 'sources.lock.json') -Encoding UTF8 -Raw | ConvertFrom-Json
-$frozen = '0d43c7c1b1cf42257e5eca9bd03b5036fd183b50'
-if ($native.llama_cpp -ne $lock.llama_cpp.commit -or $native.build -notmatch '(?:^| )-DGGML_HEXAGON=ON(?: |$)' -or
-    [string]$native.commit -notmatch '^[0-9a-f]{40}$') {
-    throw "Expected a native Hexagon build of llama.cpp $($lock.llama_cpp.commit) in $product."
-}
-if ($native.commit -ne $frozen) {
-    # Desktop-only releases may rebuild these exact same native sources.
-    & git -C $source diff --quiet $frozen $native.commit -- native ':(exclude)native/windows-helper' patches/llama-voxt.patch scripts/win-arm64/build_native.ps1
-    if ($LASTEXITCODE -ne 0) { throw "Native build $($native.commit) does not match the frozen backend $frozen." }
-}
-foreach ($name in 'qwen3_asr_server.exe','OpenCL.dll') {
-    $file = Join-Path $product "bin/$name"
-    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $native.files.$name) {
-        throw "Native build SHA-256 mismatch: $file"
-    }
+if (!(& (Join-Path $PSScriptRoot 'test_preview_build.ps1') -BuildDirectory $BuildDirectory)) {
+    throw 'The installed native backend does not match the source and hashes of this desktop pilot.'
 }
 & (Join-Path $PSScriptRoot 'verify_replay_assets.ps1') -InstallDirectory $assets
 $assetManifest = Get-Content -LiteralPath (Join-Path $assets 'verify_manifest.json') -Encoding UTF8 -Raw | ConvertFrom-Json
@@ -85,7 +71,7 @@ $launch = [pscustomobject]@{
         OMNI_DFLASH_PROFILE = '0'
     }
     RemoveEnvironment = [string[]]@('VOXT_QNN_VERIFY_DIR','VOXT_QNN_VERIFY_PORT','VOXT_QNN_VERIFY_TOKEN',
-        'VOXT_VERIFY_CAPTURE_DIR','VOXT_VERIFY_CAPTURE_ALL_LAYERS','VOXT_TRACE_INTERDEVICE_COPY','LLAMA_DFLASH_DEV',
+        'VOXT_EXPERIMENTAL_ENCODER_CACHE','VOXT_EXPERIMENTAL_TARGET_KV','VOXT_PROFILE_ENCODER_CACHE','VOXT_VERIFY_CAPTURE_DIR','VOXT_VERIFY_CAPTURE_ALL_LAYERS','VOXT_TRACE_INTERDEVICE_COPY','LLAMA_DFLASH_DEV',
         'GGML_HEXAGON_OPFILTER','GGML_HEXAGON_OPTRACE')
     TestAudio = Join-Path $assets 'eval/zh-plain-1.wav'
 }

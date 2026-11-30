@@ -29,7 +29,7 @@ if (Test-HexagonSdk $sdk) {
     return $sdk
 }
 
-$tar = (Get-Command tar.exe -CommandType Application).Source
+$tar = (Get-Command tar.exe -CommandType Application | Select-Object -First 1).Source
 $archiveName = ([uri]$Release.url).Segments[-1]
 $localArchive = Join-Path $cache $archiveName
 $archive = $localArchive
