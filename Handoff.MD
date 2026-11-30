@@ -26,6 +26,16 @@
 .\.local\voxt-user-test\voxt-snapdragon-user-test-1-3\open_voxt_user_test.ps1 -PreviewReuse
 ```
 
+## 验证录音预览的 8 秒边界
+
+已安装 Pilot 1.3 的骁龙本可以单独对比两种预览时机。在仓库根目录的 PowerShell 执行以下命令，旧启动器也可以从验证分支获取新实验。实验使用已校验的本地后端和 HTP0，独立运行四次，按固定、延后、延后、固定的顺序回放同一条公开录音。
+
+```powershell
+cmd /d /c "set VOXT_VERIFY_ROUTE=PreviewBoundary&&powershell -NoProfile -File .\scripts\win-arm64\update_and_verify.ps1"
+```
+
+每两秒一次累计预览，延后组在完整 8 秒边界额外读取 40 个真实采样点，停止时立即提交。脚本输出累计 HTTP 时间、末次耗时、缓存位置、各步转录和 token 的差异。每次运行的目录下有 `preview-boundary/summary.json`。默认用公开中文样本前 23.55 秒。也可提前将 `VOXT_PREVIEW_TEST_WAV` 设为本机 16 kHz、单声道、PCM16 WAV 路径，时长须大于 8 秒且不超过 60 秒。
+
 ## 性能实验入口
 
 旧启动器只更新独立工作树中的测试代码。要启用实时进度和超时保护，请在骁龙本仓库根目录刷新本地启动器一次：

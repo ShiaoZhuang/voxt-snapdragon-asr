@@ -1,0 +1,45 @@
+--- a/tools/mtmd/mtmd.cpp
++++ b/tools/mtmd/mtmd.cpp
+@@ -4618,6 +4618,8 @@
+     return res;
+ }
+ 
++#include "incremental_probe_mtmd.inc"
++
+ bool mtmd_identify_asr_window(mtmd_context * ctx, mtmd_input_chunk * chunk) {
+     auto * audio = chunk->tokens_audio.get();
+     if (!ctx->ctx_a || ctx->ctx_a->model.proj_type != PROJECTOR_TYPE_QWEN3A ||
+--- a/tools/server/server-context.cpp
++++ b/tools/server/server-context.cpp
+@@ -1,4 +1,5 @@
+ #include "server-context.h"
++#include "incremental_probe_api.h"
+ #include "generation.h"
+ #include "verify_capture.h"
+ #include <charconv>
+@@ -290,6 +291,7 @@
+ }
+ 
+ struct server_slot {
++#include "incremental_probe_slot.inc"
+     std::shared_ptr<mtmd_asr_cache> voxt_encoder_cache;
+     std::string voxt_preview_session;
+     int32_t voxt_preview_step = -1;
+@@ -2135,6 +2137,7 @@
+         // the per-request limit takes priority over the global one
+         slot.n_predict_max = task.params.n_predict != -1 ? task.params.n_predict : params_base.n_predict;
+ 
++        slot.prepare_incremental_mel(task);
+         if (voxt_encoder_cache_mode() || voxt_target_kv_enabled()) {
+             const auto & p = task.params;
+             const bool preview = slot.mctx && p.voxt_final && !p.voxt_preview_session.empty() && p.voxt_preview_step >= 0;
+@@ -3184,6 +3187,9 @@
+                     // release slot linked with the task id
+                     for (auto & slot : slots) {
+                         if (slot.task && slot.task->id == task.id_target) {
++                            if (slot.is_processing()) {
++                                slot.clear_incremental_mel();
++                            }
+                             slot.release();
+                             break;
+                         }
