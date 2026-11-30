@@ -136,7 +136,7 @@ try {
     }
 
     $stage = 'verify'
-    Write-Host '[2/2] Running the published test. Compilation may take several minutes.'
+    Write-Host '[2/2] Starting the published workflow. Live progress follows.'
     Write-Host "Live logs: $logs"
     $pwsh = (Get-Process -Id $PID).Path
     $workflow = Join-Path $worktree 'scripts/win-arm64/current_handoff.ps1'

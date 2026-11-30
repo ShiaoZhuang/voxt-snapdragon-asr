@@ -48,7 +48,8 @@ def main():
         shutil.unpack_archive(archive, work)
         for path in [ROOT / "patches/voxt-mlx-baseline.patch", ROOT / "patches/voxt-windows-desktop.patch",
                      ROOT / "tools/streaming-frontend/voxt-window-lookahead.patch",
-                     ROOT / "tools/streaming-frontend/voxt-streaming-cache-settings.patch"]:
+                     ROOT / "tools/streaming-frontend/voxt-streaming-cache-settings.patch",
+                     ROOT / "tools/streaming-frontend/voxt-technical-preview.patch"]:
             patch = work / path.name
             patch.write_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
             subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "--no-index",

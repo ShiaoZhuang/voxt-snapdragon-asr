@@ -12,6 +12,7 @@ $base = (New-Item -ItemType Directory -Force -Path (Join-Path $repo '.local/voxt
 $dest = Join-Path $base $release.tag
 $notes = [Collections.Generic.List[string]]::new()
 $stage = $null
+Write-Host "[voxt] Preparing the Windows ARM64 Technical Preview 1.5 ($($release.tag))."
 try {
     if (Test-Path -LiteralPath $dest) {
         try {
@@ -81,22 +82,6 @@ try {
         [IO.Directory]::Move($stage,$dest)
         $stage = $null
     }
-    # Verification replays the three settings automatically. Daily launches use the shortcut.
-    $profileFailure = $null
-    try {
-        Write-Host '[voxt] Streaming cache comparison: Off, Basic and Enhanced on the same recorded speech.'
-        & (Join-Path $PSScriptRoot 'measure_streaming_cache.ps1') -InstallDirectory $InstallDirectory `
-            -BuildDirectory $BuildDirectory -LogDirectory $LogDirectory `
-            -Server (Join-Path $dest 'backend/qwen3_asr_server.exe') -OpsDirectory (Join-Path $dest 'ops')
-    } catch {
-        $profileFailure = "Streaming cache comparison incomplete: $($_.Exception.Message)"
-        Write-Warning $profileFailure
-    }
-    $measurements = Join-Path $LogDirectory 'workflow_summary.txt'
-    if (Test-Path -LiteralPath $measurements) {
-        foreach ($line in (Get-Content -LiteralPath $measurements -Encoding UTF8)) { $notes.Add($line) }
-    }
-    if ($profileFailure) { $notes.Add($profileFailure) }
     $start = Join-Path $dest 'open_voxt_user_test.ps1'
     $shortcuts = [Environment]::GetFolderPath('DesktopDirectory')
     if ($shortcuts -and (Test-Path -LiteralPath $shortcuts)) {
@@ -112,8 +97,7 @@ try {
     }
     & $start
     $notes.Add("Voxt ARM64 desktop | $($release.tag) | open: $start")
-    $notes.Add('Features > Transcribe: choose the streaming cache setting, then start a new recording with Caps Lock.')
-    if ($profileFailure) { throw "Desktop started. $profileFailure" }
+    $notes.Add('Technical Preview 1.5 | default: Enhanced previews, encoder + Target KV caches, full Mel once per request. Existing explicit settings are honored.')
 } catch {
     $notes.Add("Pilot verification INCOMPLETE | $($_.Exception.Message)")
     throw

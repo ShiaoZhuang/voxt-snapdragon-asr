@@ -17,12 +17,6 @@ if ($FullReplay) {
 if (!$PSBoundParameters.ContainsKey('Route') -and $env:VOXT_VERIFY_ROUTE) {
     $Route = $env:VOXT_VERIFY_ROUTE
 }
-# Older bootstrap copies omit -Route when launched without arguments.
-elseif (!$PSBoundParameters.ContainsKey('Route')) {
-    $repo = Split-Path -Parent (Split-Path -Parent $BuildDirectory)
-    $pilot = Join-Path $repo '.local/voxt-user-test/voxt-snapdragon-user-test-1-4/pilot.json'
-    if (Test-Path -LiteralPath $pilot -PathType Leaf) { $Route = 'LongMel' }
-}
 if ($Route -eq 'LongMel') {
     & (Join-Path $PSScriptRoot 'measure_long_mel.ps1') @paths
     return
