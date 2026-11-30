@@ -13,5 +13,7 @@ jobs:
         with:
           persist-credentials: false
       - name: Launch the pinned ARM64 desktop and check its real window and helper
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: powershell
         run: ./scripts/win-arm64/test_pilot_ui.ps1

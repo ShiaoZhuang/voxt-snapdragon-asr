@@ -3,7 +3,14 @@ $r=Get-Content -Raw "$PSScriptRoot/desktop_pilot.json" | ConvertFrom-Json
 $url="https://github.com/ShiaoZhuang/voxt-snapdragon-asr/releases/download/$($r.tag)/$($r.asset)"
 $base=New-Item -ItemType Directory -Path (Join-Path $env:RUNNER_TEMP 'voxt-ui-test')
 $zip=Join-Path $base 'desktop.zip'
-Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip
+$testAsset = Join-Path $PSScriptRoot 'ci_asset.json'
+if (Test-Path $testAsset) {
+    $r=Get-Content -Raw $testAsset | ConvertFrom-Json
+    curl.exe -fLsS --max-time 90 -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/octet-stream" -o $zip $r.url
+    if ($LASTEXITCODE) {throw 'Candidate download failed'}
+} else {
+    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip
+}
 if ((Get-FileHash $zip).Hash -ne $r.sha256) {throw 'ZIP digest mismatch'}
 Expand-Archive -LiteralPath $zip -DestinationPath $base
 $env:VOXT_WINDOWS_STARTUP_LOG=Join-Path $base 'startup.log'
