@@ -1,6 +1,6 @@
 # Streaming audio frontend experiments
 
-Pilot 1.4 runs the three-mode comparison from the default Windows verifier. bench_cache_modes.py replays the same public speech through off, basic and enhanced modes, warms each server, balances run order and checks text and token IDs against an uncached replay with matching sample endpoints. The desktop applies voxt-streaming-cache-settings.patch after voxt-window-lookahead.patch to persist the same setting in Features > Transcribe. The earlier Pilot 1.3 scheduling and frequency-domain experiments are described below.
+With Pilot 1.4 installed, the default Windows verifier runs LongMel. Its packaged Windows ARM64 Go probe uses the Pilot 1.4 desktop streaming adapter, with long-mel/lookahead.patch applied only in the probe so both backend modes use the Enhanced schedule. The desktop installation route runs the three-mode comparison. bench_cache_modes.py replays the same public speech through off, basic and enhanced modes, warms each server, balances run order and checks text and token IDs against an uncached replay with matching sample endpoints. The desktop applies voxt-streaming-cache-settings.patch after voxt-window-lookahead.patch to persist the same setting in Features > Transcribe. The earlier Pilot 1.3 scheduling and frequency-domain experiments are described below.
 
 ## Preview scheduling
 

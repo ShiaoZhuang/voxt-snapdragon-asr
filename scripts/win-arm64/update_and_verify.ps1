@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string]$InstallDirectory,
-    [ValidateSet('DesktopPilot', 'ShortPreview', 'PreviewBoundary', 'Explore', 'Hetero', 'Queue', 'QnnReply', 'ConvLayout', 'LongPair', 'Fusion', 'Dispatch', 'Wait', 'QnnHtpAudio', 'HtpSuite', 'AudioEncoder', 'All', 'QnnLive', 'GgmlHexagon')][string]$Route = 'DesktopPilot'
+    [ValidateSet('DesktopPilot', 'LongMel', 'ShortPreview', 'PreviewBoundary', 'Explore', 'Hetero', 'Queue', 'QnnReply', 'ConvLayout', 'LongPair', 'Fusion', 'Dispatch', 'Wait', 'QnnHtpAudio', 'HtpSuite', 'AudioEncoder', 'All', 'QnnLive', 'GgmlHexagon')][string]$Route = 'DesktopPilot'
 )
 
 $ErrorActionPreference = 'Stop'

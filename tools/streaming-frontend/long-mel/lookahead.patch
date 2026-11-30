@@ -1,0 +1,11 @@
+--- a/internal/omni/cumulative.go
++++ b/internal/omni/cumulative.go
+@@ -74,7 +74,7 @@
+ 	limit := int(tuning.ChunkSeconds*sampleRate) * 2
+ 	language := s.language
+ 	mode := s.req.StreamingCacheMode
+-	lookahead := mode == "enhanced" || (mode == "" && os.Getenv("VOXT_PREVIEW_WINDOW_LOOKAHEAD") == "1")
++	lookahead := mode == "enhanced" || (os.Getenv("VOXT_PREVIEW_WINDOW_LOOKAHEAD") == "1")
+ 	for {
+ 		select {
+ 		case <-s.ctx.Done():

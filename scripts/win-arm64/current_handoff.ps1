@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)][string]$BuildDirectory,
     [Parameter(Mandatory)][string]$LogDirectory,
     [switch]$FullReplay,
-    [ValidateSet('DesktopPilot', 'ShortPreview', 'PreviewBoundary', 'Explore', 'Hetero', 'Queue', 'QnnReply', 'ConvLayout', 'LongPair', 'Fusion', 'Dispatch', 'Wait', 'QnnHtpAudio', 'HtpSuite', 'AudioEncoder', 'All', 'QnnLive', 'GgmlHexagon')][string]$Route = 'DesktopPilot'
+    [ValidateSet('DesktopPilot', 'LongMel', 'ShortPreview', 'PreviewBoundary', 'Explore', 'Hetero', 'Queue', 'QnnReply', 'ConvLayout', 'LongPair', 'Fusion', 'Dispatch', 'Wait', 'QnnHtpAudio', 'HtpSuite', 'AudioEncoder', 'All', 'QnnLive', 'GgmlHexagon')][string]$Route = 'DesktopPilot'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -21,7 +21,11 @@ if (!$PSBoundParameters.ContainsKey('Route') -and $env:VOXT_VERIFY_ROUTE) {
 elseif (!$PSBoundParameters.ContainsKey('Route')) {
     $repo = Split-Path -Parent (Split-Path -Parent $BuildDirectory)
     $pilot = Join-Path $repo '.local/voxt-user-test/voxt-snapdragon-user-test-1-4/pilot.json'
-    if (Test-Path -LiteralPath $pilot -PathType Leaf) { $Route = 'ShortPreview' }
+    if (Test-Path -LiteralPath $pilot -PathType Leaf) { $Route = 'LongMel' }
+}
+if ($Route -eq 'LongMel') {
+    & (Join-Path $PSScriptRoot 'measure_long_mel.ps1') @paths
+    return
 }
 if ($Route -eq 'ShortPreview') {
     & (Join-Path $PSScriptRoot 'measure_short_preview.ps1') -BuildDirectory $BuildDirectory -LogDirectory $LogDirectory
