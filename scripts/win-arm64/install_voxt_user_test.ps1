@@ -29,15 +29,16 @@ try {
         $params = @{ InstallDirectory=$InstallDirectory; BuildDirectory=$BuildDirectory }
         # Reuse Pilot 1's completed device test only for the same verified native
         # binaries, signed DSP pair and GGUFs. ResolveOnly checks the source hashes.
-        $previous = Join-Path $base 'voxt-snapdragon-user-test-1/pilot.json'
         $reuseBackend = $false
         $nativeManifest = Get-Content -Raw -LiteralPath (Join-Path $BuildDirectory 'hexagon/verify_native_manifest.json') | ConvertFrom-Json
         $assets = Get-Content -Raw -LiteralPath (Join-Path $InstallDirectory 'verify_manifest.json') | ConvertFrom-Json
         $lock = Get-Content -Raw -LiteralPath (Join-Path $PSScriptRoot '../../sources.lock.json') | ConvertFrom-Json
-        if (Test-Path -LiteralPath $previous -PathType Leaf) {
+        foreach ($priorTag in 'voxt-snapdragon-user-test-1-1','voxt-snapdragon-user-test-1') {
+            $previous = Join-Path $base "$priorTag/pilot.json"
+            if (!(Test-Path -LiteralPath $previous -PathType Leaf)) { continue }
             try {
                 $prior = Get-Content -Raw -LiteralPath $previous | ConvertFrom-Json
-                $reuseBackend = $prior.Tag -eq 'voxt-snapdragon-user-test-1'
+                $reuseBackend = $prior.Tag -eq $priorTag
                 foreach ($name in 'qwen3_asr_server.exe','OpenCL.dll') {
                     $reuseBackend = $reuseBackend -and $prior.Files.("backend/$name") -eq $nativeManifest.files.$name
                 }
@@ -48,11 +49,12 @@ try {
                     $reuseBackend = $reuseBackend -and $prior.Files.("ops/$($f.Name)") -eq $f.Value
                 }
             } catch { $reuseBackend = $false }
+            if ($reuseBackend) { break }
         }
         if ($reuseBackend) {
             $cfg = & $backendScript @params -ResolveOnly
-            Write-Host '[voxt] Reusing the matching all-HTP backend test from Pilot 1.'
-            $notes.Add('All-HTP backend self-check: reused verified Pilot 1 result')
+            Write-Host "[voxt] Reusing the matching all-HTP backend test from $priorTag."
+            $notes.Add("All-HTP backend self-check: reused $priorTag result")
         } else {
             Write-Host '[voxt] Checking one public recording on the frozen backend.'
             $cfg = & $backendScript @params -LogDirectory $LogDirectory -PassThru

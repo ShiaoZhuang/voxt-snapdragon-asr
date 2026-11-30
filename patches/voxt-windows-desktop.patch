@@ -1,3 +1,28 @@
+diff --git a/Voxt/app.go b/Voxt/app.go
+index 1a889ea..86d84f2 100644
+--- a/Voxt/app.go
++++ b/Voxt/app.go
+@@ -94,14 +94,18 @@ func newApp(lib *library, h *helperHost) *app {
+ 	a := &app{lib: lib, shellState: newShellState()}
+ 	a.connectEvents() // events.go: who hears of sessions and the history
+ 	a.helperLink.host = h
++	startupStage("app-shell")
+ 	a.openShell(lib)
+ 	a.openPermissions()
+-	a.openFamily()          // family.go: before the models, whose library is the family's
++	startupStage("family-open")
++	a.openFamily() // family.go: before the models, whose library is the family's
++	startupStage("models-open")
+ 	a.openModels()          // models_controller.go
+ 	a.openAppEnhancement()  // appenhance.go
+ 	a.openAudio()           // settings_audio.go
+ 	a.openHistorySettings() // history_settings_ops.go: the recordings folder, the clean-up
+-	a.openDictionary()      // dictionary_suggest.go: the suggestions, for the sidebar's count
++	startupStage("dictionary-open")
++	a.openDictionary() // dictionary_suggest.go: the suggestions, for the sidebar's count
+ 	return a
+ }
+ 
 diff --git a/Voxt/home_readiness_state.go b/Voxt/home_readiness_state.go
 index f8c0219..6873bbc 100644
 --- a/Voxt/home_readiness_state.go
@@ -23,6 +48,89 @@ index f8c0219..6873bbc 100644
  	state.OK, state.Text = true, uitext.HotkeyTextFor(translator, hotkeys[0].Keys)
  	if hotkey.NeedsTap(hotkeys[0]) && !installed {
  		state.Warn = true
+diff --git a/Voxt/internal/actnow/actnow.go b/Voxt/internal/actnow/actnow.go
+index 614fff0..65e587d 100644
+--- a/Voxt/internal/actnow/actnow.go
++++ b/Voxt/internal/actnow/actnow.go
+@@ -21,6 +21,7 @@ import (
+ 	"fmt"
+ 	"log"
+ 	"path/filepath"
++	"runtime"
+ 	"slices"
+ 	"sync"
+ 	"sync/atomic"
+@@ -123,10 +124,19 @@ func Open(cfg Config, prefs settings.Settings) *Family {
+ 	return f
+ }
+ 
++// A standalone Windows executable has no macOS application bundle. The
++// pinned family library's bundle walker only recognizes Unix roots.
++func appBundlePath() string {
++	if runtime.GOOS != "darwin" {
++		return ""
++	}
++	return registry.BundlePath()
++}
++
+ // runningBundleID is the bundle's identifier, DevBundleID outside one or
+ // for an identifier outside the family.
+ func runningBundleID() string {
+-	if p := registry.BundlePath(); p != "" {
++	if p := appBundlePath(); p != "" {
+ 		if id, err := registry.BundleIDAt(p); err == nil {
+ 			if _, _, err := family.ParseBundleID(id); err == nil {
+ 				return id
+diff --git a/Voxt/internal/actnow/manifest.go b/Voxt/internal/actnow/manifest.go
+index f20b73d..4a5f8b0 100644
+--- a/Voxt/internal/actnow/manifest.go
++++ b/Voxt/internal/actnow/manifest.go
+@@ -104,7 +104,7 @@ func StampKeys(prefs *settings.Settings, now time.Time) bool {
+ func (f *Family) Manifest(prefs settings.Settings) registry.Manifest {
+ 	return registry.Manifest{
+ 		App: AppID, BundleID: f.bundleID, Name: "Voxt", Version: f.version,
+-		Path: registry.BundlePath(), TeamID: registry.TeamID(), URLScheme: "voxtnew",
++		Path: appBundlePath(), TeamID: registry.TeamID(), URLScheme: "voxtnew",
+ 		Links: Links, Capabilities: Capabilities,
+ 		Models:    &registry.ModelsInfo{Root: f.Hub()},
+ 		Shortcuts: Shortcuts(prefs),
+diff --git a/Voxt/internal/actnow/startup_windows_test.go b/Voxt/internal/actnow/startup_windows_test.go
+new file mode 100644
+index 0000000..97e14e7
+--- /dev/null
++++ b/Voxt/internal/actnow/startup_windows_test.go
+@@ -0,0 +1,31 @@
++package actnow
++
++import (
++	"testing"
++	"time"
++
++	"github.com/hehehai/actnowkit/family"
++	"github.com/sgl-project/sglang-omni/Voxt/internal/settings"
++)
++
++// Both Open and Manifest used to walk from the Windows test executable to
++// its volume root forever while looking for a macOS application bundle.
++func TestWindowsStandaloneFamilyStartup(t *testing.T) {
++	dir := family.Dir{Root: t.TempDir()}
++	done := make(chan bool, 1)
++	go func() {
++		prefs := settings.Defaults()
++		fam := Open(Config{Dir: dir}, prefs)
++		defer fam.Close()
++		m := fam.Manifest(prefs)
++		done <- fam.BundleID() == DevBundleID && m.Path == ""
++	}()
++	select {
++	case ok := <-done:
++		if !ok {
++			t.Fatal("expected a standalone family manifest")
++		}
++	case <-time.After(5 * time.Second):
++		t.Fatal("family startup or manifest discovery did not return on Windows")
++	}
++}
 diff --git a/Voxt/internal/childprocess/background_other.go b/Voxt/internal/childprocess/background_other.go
 new file mode 100644
 index 0000000..4240a97
@@ -521,7 +629,7 @@ index f6b54df..46f40a1 100644
  		return translator.T("Space")
  	case "Return":
 diff --git a/Voxt/main.go b/Voxt/main.go
-index cc7f783..7b49066 100644
+index cc7f783..255be5e 100644
 --- a/Voxt/main.go
 +++ b/Voxt/main.go
 @@ -16,6 +16,7 @@ import (
@@ -532,22 +640,129 @@ index cc7f783..7b49066 100644
  
  	"github.com/egoist/mygo"
  	"github.com/egoist/mygo/plugins/updater"
-@@ -31,6 +32,15 @@ import (
+@@ -31,6 +32,8 @@ import (
  )
  
  func main() {
-+	// The detached Windows launcher supplies a per-run absolute log path.
-+	// Open it in this process so the launching terminal can close.
-+	if path := os.Getenv("VOXT_WINDOWS_STARTUP_LOG"); runtime.GOOS == "windows" && filepath.IsAbs(path) {
-+		if f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600); err == nil {
-+			os.Stderr = f
-+			log.SetOutput(f)
-+			log.Printf("Voxt desktop started, pid %d", os.Getpid())
-+		}
-+	}
++	stopStartupWatch := traceWindowsStartup()
++	defer stopStartupWatch()
  	// Fixture demo builds return before any application data or service wiring.
  	if directory := os.Getenv("VOXTNEW_DEMO_DIR"); directory != "" {
  		if err := runMeetingDemo(directory); err != nil {
+@@ -50,6 +53,7 @@ func main() {
+ 	}
+ 	// The languages VoxtNew is written in, of which MyGo shows one
+ 	// (showLanguage, settings_locale.go).
++	startupStage("language-setup")
+ 	mygo.App.SetLanguages(i18n.Supported()...)
+ 	// The update check of -tags updatecheck builds (update_check.go) runs
+ 	// instead of the app: no window, no data, no lock.
+@@ -75,11 +79,13 @@ func main() {
+ 		os.Exit(runSmoke(dir))
+ 	}
+ 	// Dev builds are "VoxtNew Dev"; share data with the installed app.
++	startupStage("app-name")
+ 	if err := nameApp(); err != nil {
+ 		log.Fatal(err)
+ 	}
+ 	// One VoxtNew at a time (one library, one set of global shortcuts);
+ 	// a second launch shows the first one's window.
++	startupStage("single-instance-lock")
+ 	if !mygo.App.RequestSingleInstanceLock() {
+ 		return
+ 	}
+@@ -87,8 +93,10 @@ func main() {
+ 	// language VoxtNew shows (App.Locale), checking once a day; it
+ 	// installs only when the user says so, unless they turn on
+ 	// Settings → About → Install updates automatically.
++	startupStage("plugin-setup")
+ 	mygo.Use(native.New(updater.Options{}))
+ 
++	startupStage("data-directory")
+ 	home, err := mygo.App.Path(mygo.PathUserData)
+ 	if err != nil {
+ 		log.Fatal(err)
+@@ -105,19 +113,23 @@ func main() {
+ 	cacheDir, _ := mygo.App.Path(mygo.PathCache)
+ 
+ 	// Wiring: one call per area, each defined in the file of that area.
++	startupStage("library-open")
+ 	lib, err := openLibrary(dataDir) // library.go
+ 	if err != nil {
+ 		showFatal(err) // shell.go: explains, then quits
+ 		return
+ 	}
++	startupStage("app-wiring")
+ 	h := newHelperHost(resources, logDir)         // helperlink.go
+ 	a := newApp(lib, h)                           // app.go
+ 	a.dataHome = home                             // settings_storage.go
+ 	a.openIcons(cacheDir)                         // appicons.go
+ 	a.omniCache = filepath.Join(cacheDir, "omni") // models_omni.go: Whisper's folders
+ 	a.muteJournal = outputJournal(home, cacheDir) // mute_link.go
+-	a.connectShell(logDir)                        // shell.go
+-	a.connectHelper()                             // helperlink.go
++	startupStage("shell-connect")
++	a.connectShell(logDir) // shell.go
++	startupStage("helper-connect")
++	a.connectHelper() // helperlink.go
+ 	mygo.BindAs("TranscriptPreview", transcriptPreviewBridge{a})
+ 	// A release without an update feed (2.0.x) checks GitHub's releases
+ 	// (updates_github.go); a development build has no updater: no Check
+@@ -130,20 +142,32 @@ func main() {
+ 		a.upd = newReleaseUpdates(a.settings, releasesURL, v, a.checkReleasesNow)
+ 	}
+ 	a.bundleStale = h.stale
++	startupStage("update-setup")
+ 	a.connectUpdates()                    // updates.go
+ 	a.keepReleaseCard(mygo.App.Version()) // updates_github.go
+-	a.startFamily()                       // family.go: the manifest, the other ActNow apps, the first start's migration
++	if runtime.GOOS != "windows" {
++		a.startFamily()
++	}
+ 	// Out of the Dock from launch: an app that starts in the Dock and
+ 	// turns accessory once launched may keep its Dock icon (#3918).
+ 	a.applyDock() // tray.go
+ 
+ 	mygo.App.WhenReady(func() {
+-		a.openWindow()           // shell.go
+-		a.applyBeta()            // updates.go: betas or not, before the first check
+-		a.startHelper()          // helperlink.go
+-		a.openTray()             // tray.go: the menu bar icon, close to the menu bar
+-		a.applyDock()            // tray.go: in the Dock or not
+-		a.connectWindowLife()    // tray.go
++		startupStage("ready-handler-enter")
++		a.openWindow() // shell.go
++		startupStage("window-created")
++		a.applyBeta() // updates.go: betas or not, before the first check
++		startupStage("helper-start")
++		a.startHelper() // helperlink.go
++		startupStage("tray-start")
++		a.openTray()          // tray.go: the menu bar icon, close to the menu bar
++		a.applyDock()         // tray.go: in the Dock or not
++		a.connectWindowLife() // tray.go
++		if runtime.GOOS == "windows" {
++			// a.async runs inline until a.win exists. Discovery and migration
++			// must run behind the initial window, off the Windows UI thread.
++			a.startFamily()
++		}
+ 		a.watchBundle()          // updates.go: an update installed while it runs
+ 		a.watchReleases()        // updates_github.go: the daily check without a feed
+ 		a.expireRecordings()     // history_retry.go: recordings kept for a retry, past their time
+@@ -153,11 +177,14 @@ func main() {
+ 		a.announceURL = announce.URL
+ 		a.checkAnnouncements() // announcements.go
+ 		mygo.App.OnSecondInstance(func([]string, string) { a.post(a.showMainWindow) })
++		startupStage("ready-handler-complete")
++		stopStartupWatch()
+ 	})
+ 	mygo.App.OnQuit(func() {
+ 		a.quit()
+ 		lib.close()
+ 	})
++	startupStage("event-loop-enter")
+ 	if err := mygo.App.Run(); err != nil {
+ 		log.Fatal(err)
+ 	}
 diff --git a/Voxt/models_omni.go b/Voxt/models_omni.go
 index 6cbe87f..c676074 100644
 --- a/Voxt/models_omni.go
@@ -808,3 +1023,56 @@ index fd3b279..c712114 100644
  // loadStorage measures the folders in the background.
  func (a *app) loadStorage() {
  	if a.stReport != nil || a.stLoading {
+diff --git a/Voxt/shell_controller.go b/Voxt/shell_controller.go
+index 4eafbe7..0600169 100644
+--- a/Voxt/shell_controller.go
++++ b/Voxt/shell_controller.go
+@@ -200,6 +200,7 @@ func (a *app) openWindow() {
+ 	a.applyLocale() // the system's language, unless the settings name one
+ 	a.buildMenu()
+ 	a.startOpening() // opening_controller.go
++	startupStage("native-window-create")
+ 	a.win = mygo.NewWindow(mygo.WindowOptions{
+ 		Title:          "Voxt",
+ 		Width:          windowWidth,
+diff --git a/Voxt/startup_trace.go b/Voxt/startup_trace.go
+new file mode 100644
+index 0000000..ad64c09
+--- /dev/null
++++ b/Voxt/startup_trace.go
+@@ -0,0 +1,35 @@
++package main
++
++import (
++	"log"
++	"os"
++	"path/filepath"
++	"runtime"
++	"time"
++)
++
++// Startup diagnostics bypass the app log's UI subscribers, even if the UI
++// thread is itself the one that is stalled. The launcher owns the log path.
++var startupStage = func(string) {}
++
++func traceWindowsStartup() func() {
++	path := os.Getenv("VOXT_WINDOWS_STARTUP_LOG")
++	if runtime.GOOS != "windows" || !filepath.IsAbs(path) {
++		return func() {}
++	}
++	file, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
++	if err != nil {
++		return func() {}
++	}
++	os.Stderr = file
++	log.SetOutput(file)
++	sink := log.New(file, "", log.Ldate|log.Ltime|log.Lmicroseconds)
++	startupStage = func(stage string) { sink.Printf("startup stage=%s", stage) }
++	sink.Printf("Voxt desktop started, pid %d", os.Getpid())
++	watchdog := time.AfterFunc(8*time.Second, func() {
++		stack := make([]byte, 256<<10)
++		n := runtime.Stack(stack, true)
++		sink.Printf("startup watchdog: UI initialization pending; goroutines (%d bytes):\n%s", n, stack[:n])
++	})
++	return func() { watchdog.Stop() }
++}
