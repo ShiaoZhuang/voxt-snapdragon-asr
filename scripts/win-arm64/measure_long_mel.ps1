@@ -35,12 +35,31 @@ try {
     }
     Report 'Enhanced long replay | same 24.78 s recording, 2 s previews, 40-sample lookahead | dual vs full-only, AB/BA'
     $log = Join-Path $result 'bench.log'
-    & (Join-Path $temp 'long-mel.exe') '-test.run=^TestEnhancedLongMel$' '-test.v' '-test.timeout=10m' |
-        ForEach-Object {
-            if ($_ -match '\[voxt\] (.+)$') { Report $Matches[1] }
-            $_
-        } | Out-File -Encoding UTF8 -LiteralPath $log
-    $benchExit = $LASTEXITCODE
+    $timing = 'STOP = simulated Finish; FINAL = desktop ASR event'
+    $forward = {
+        if ($_ -match '\[voxt\] (.+)$') { Report $Matches[1] }
+        $_
+    }
+    try {
+        & (Join-Path $temp 'long-mel.exe') '-test.run=^TestEnhancedLongMel$' '-test.v' '-test.timeout=10m' |
+            ForEach-Object $forward | Out-File -Encoding UTF8 -LiteralPath $log
+        $benchExit = $LASTEXITCODE
+    } catch [System.Management.Automation.ApplicationFailedException] {
+        # A launch failure produced no observations. Never mix two clients'
+        # timings, or conceal failures after a native run has already begun.
+        if (Test-Path -LiteralPath (Join-Path $result 'runs.jsonl')) { throw }
+        Report "Desktop probe could not start: $($_.Exception.Message)"
+        $timing = 'STOP = simulated end of recording; FINAL = final HTTP response received'
+        Report "Using the installed Pilot backend with Python replay. $timing."
+        $python = Join-Path $repo '.local/qnn-probe-venv/Scripts/python.exe'
+        if (!(Test-Path -LiteralPath $python -PathType Leaf)) {
+            $python = (Get-Command python -CommandType Application | Select-Object -First 1).Source
+        }
+        $study = Join-Path $PSScriptRoot '../../tools/streaming-frontend/bench_long_mel_http.py'
+        & $python -B -u $study --server $settings['VOXT_PROBE_SERVER'] --assets $pilot --ops $settings['GGML_HEXAGON_LIBHTP_DIR'] --eval $settings['VOXT_LONG_EVAL'] --logs $result |
+            ForEach-Object $forward | Out-File -Encoding UTF8 -LiteralPath $log
+        $benchExit = $LASTEXITCODE
+    }
     if ($benchExit -ne 0) {
         Get-Content -Tail 6 -Encoding UTF8 -LiteralPath $log | ForEach-Object { Write-Host "[voxt] $_" }
         if (!(Test-Path -LiteralPath (Join-Path $result 'runs.jsonl'))) { throw "Long replay failed (exit $benchExit). See $result" }
@@ -56,7 +75,7 @@ try {
         Report ("{0}: median cumulative {1:F1} ms | median STOP -> FINAL {2:F1} ms" -f $arm,$work,$tail)
     }
     $sameText = @($rows | Where-Object { ![string]::Equals($_.FinalText,$rows[0].FinalText,[StringComparison]::Ordinal) }).Count -eq 0
-    Report "Final text identical across all four runs: $sameText | STOP = simulated Finish; FINAL = desktop ASR event. Text and endpoints: $result"
+    Report "Final text identical across all four runs: $sameText | $timing. Text and endpoints: $result"
     if ($benchExit -ne 0 -or !$sameText) { throw "Long replay failed acceptance (exit $benchExit). See $result" }
 } catch {
     Report "Long replay INCOMPLETE: $($_.Exception.Message)"
