@@ -151,6 +151,7 @@ static json voxt_done(server_task_result_cmpl_final & final, const llama_vocab *
             gen["audio_prompt_positions"] = preview.audio_positions;
             gen["pre_audio_prompt_positions"] = preview.before_audio;
             gen["prompt_cached_positions"] = stats.n_prompt_cached;
+            gen["kv_prepare_us"] = stats.voxt_kv_prepare_us;
             gen["encoder_cache_hits"] = stats.voxt_encoder_cache_hits;
             gen["encoder_cache_misses"] = stats.voxt_encoder_cache_misses;
             gen["encoder_cache_eligible"] = stats.voxt_encoder_cache_eligible;
