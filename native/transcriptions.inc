@@ -51,8 +51,68 @@ static int voxt_budget(const json & fields, double seconds) {
     return tokens;
 }
 
+// Each request carries all audio through this step and the preceding raw decode.
+// The client owns that small state, so independent recordings cannot share text.
+struct voxt_preview {
+    int step = -1;
+    bool final = false;
+    std::string session;
+    std::string prefix;
+    size_t previous_tokens = 0;
+    size_t prefix_tokens = 0;
+    size_t audio_positions = 0;
+    size_t before_audio = 0;
+};
+
+static voxt_preview voxt_read_preview(const json & fields, const llama_vocab * vocab, bool stream_metadata) {
+    voxt_preview preview;
+    if (!fields.contains("preview_step")) {
+        if (fields.contains("previous_raw") || fields.contains("preview_final") || fields.contains("preview_session")) {
+            throw std::invalid_argument("preview_step is required for cumulative preview");
+        }
+        return preview;
+    }
+    const auto step = fields.at("preview_step").get<std::string>();
+    const char * end = step.data() + step.size();
+    const auto parsed = std::from_chars(step.data(), end, preview.step);
+    if (parsed.ec != std::errc() || parsed.ptr != end || preview.step < 0 || !stream_metadata) {
+        throw std::invalid_argument("preview_step requires a nonnegative integer, stream=true and include_generation_metadata=true");
+    }
+    const auto tail = json_value(fields, "preview_final", std::string("false"));
+    if (tail != "true" && tail != "false") {
+        throw std::invalid_argument("preview_final must be true or false");
+    }
+    preview.final = tail == "true";
+    preview.session = json_value(fields, "preview_session", std::string());
+    const auto raw = json_value(fields, "previous_raw", std::string());
+    if (!raw.empty()) {
+        auto ids = common_tokenize(vocab, raw, false, true);
+        preview.previous_tokens = ids.size();
+        // Qwen3-ASR defaults: reset the first two decodes, then roll back five
+        // tokenizer IDs. Its final tail keeps at least one existing token.
+        if (preview.step >= 2 && !ids.empty()) {
+            size_t keep = ids.size() > 5 ? ids.size() - 5 : size_t(preview.final);
+            std::vector<size_t> ends{0};
+            for (size_t i = 0; i < keep; ++i) {
+                preview.prefix += common_token_to_piece(vocab, ids[i], true);
+                ends.push_back(preview.prefix.size());
+            }
+            // A token can end inside a Chinese character. Retreat to a valid
+            // token boundary before inserting the prefix into the next prompt.
+            const size_t replacement = preview.prefix.find("\xef\xbf\xbd");
+            size_t limit = std::min(validate_utf8(preview.prefix), replacement);
+            while (keep && ends[keep] > limit) {
+                preview.prefix.resize(ends[--keep]);
+                limit = std::min(limit, validate_utf8(preview.prefix));
+            }
+            preview.prefix_tokens = keep;
+        }
+    }
+    return preview;
+}
+
 static json voxt_done(server_task_result_cmpl_final & final, const llama_vocab * vocab,
-                      std::string language, bool metadata) {
+                      std::string language, bool metadata, const voxt_preview & preview) {
     std::string text = final.content.text;
     const auto generated_ids = voxt_trace_enabled() ? final.tokens : llama_tokens{};
     if (final.stop == STOP_TYPE_EOS && !final.tokens.empty()) {
@@ -62,6 +122,8 @@ static json voxt_done(server_task_result_cmpl_final & final, const llama_vocab *
         voxt_collapse_loop(final.tokens);
         text = common_detokenize(vocab, final.tokens, false);
     }
+    text.insert(0, preview.prefix);
+    const std::string raw = preview.step >= 0 ? text : std::string();
     constexpr std::string_view marker = "<asr_text>";
     const auto marker_pos = text.find(marker);
     if (marker_pos != std::string::npos && marker_pos >= 9 && text.rfind("language ", 0) == 0) {
@@ -82,12 +144,29 @@ static json voxt_done(server_task_result_cmpl_final & final, const llama_vocab *
                {"live_verify_round_count", stats.voxt_live_verify_rounds},
                {"proposed_draft_token_count", stats.n_draft_tokens},
                {"accepted_draft_token_count", stats.n_draft_accepted}};
-        if (voxt_trace_enabled()) {
+        if (preview.step >= 0) {
+            gen["preview_raw"] = raw;
+            gen["previous_token_count"] = preview.previous_tokens;
+            gen["prefix_token_count"] = preview.prefix_tokens;
+            gen["audio_prompt_positions"] = preview.audio_positions;
+            gen["pre_audio_prompt_positions"] = preview.before_audio;
+            gen["prompt_cached_positions"] = stats.n_prompt_cached;
+            gen["encoder_cache_hits"] = stats.voxt_encoder_cache_hits;
+            gen["encoder_cache_misses"] = stats.voxt_encoder_cache_misses;
+            gen["encoder_cache_eligible"] = stats.voxt_encoder_cache_eligible;
+            gen["encoder_cache_eligible_us"] = stats.voxt_encoder_cache_eligible_us;
+            gen["encoder_cache_prefix_windows"] = stats.voxt_encoder_cache_prefix_windows;
+            gen["encoder_cache_prefix_tokens"] = stats.voxt_encoder_cache_prefix_tokens;
+            gen["prefill_other_ms"] = stats.t_prompt_ms() - stats.voxt_audio_microseconds / 1000.0;
+        }
+        if (preview.step >= 0 || voxt_trace_enabled()) {
             gen["prompt_positions"] = stats.n_prompt_processed;
             gen["slot_prompt_ms"] = stats.t_prompt_ms();
             gen["slot_generation_ms"] = stats.t_gen_ms();
             gen["audio_encoder_us"] = stats.voxt_audio_microseconds;
             gen["audio_encoder_htp_events"] = stats.voxt_audio_htp_events;
+        }
+        if (voxt_trace_enabled()) {
             gen["token_ids"] = generated_ids;
             gen["first_verify_rounds"] = stats.voxt_first_rounds;
         }
@@ -108,6 +187,7 @@ server_http_res_ptr server_routes::voxt_transcriptions(const server_http_req & r
     bool stream = false;
     int64_t prepare_us = 0;
     std::string lang;
+    voxt_preview preview;
     try {
         const auto file = req.files.find("file");
         if (file == req.files.end()) {
@@ -131,6 +211,8 @@ server_http_res_ptr server_routes::voxt_transcriptions(const server_http_req & r
         if (metadata && !stream) {
             throw std::invalid_argument("include_generation_metadata requires stream=true");
         }
+        const auto prepare_start = ggml_time_us();
+        preview = voxt_read_preview(fields, vocab, stream && metadata);
         lang = voxt_language(json_value(fields, "language", std::string()));
         const auto context = voxt_trim(json_value(fields, "prompt", std::string()));
         std::string prompt = "<|im_start|>system\n" + context + "<|im_end|>\n<|im_start|>user\n" +
@@ -141,14 +223,29 @@ server_http_res_ptr server_routes::voxt_transcriptions(const server_http_req & r
 
         server_task task(SERVER_TASK_TYPE_COMPLETION);
         task.id = response->rd.get_new_id();
-        const auto prepare_start = ggml_time_us();
         task.tokens = process_mtmd_prompt(ctx_server.mctx, prompt, {file->second.data}, ctx_server.init_opt);
+        if (preview.step >= 0) {
+            for (size_t i = 0; i < task.tokens.size(); ++i) {
+                if (task.tokens[i] == LLAMA_TOKEN_NULL) {
+                    if (preview.audio_positions == 0) { preview.before_audio = i; }
+                    ++preview.audio_positions;
+                }
+            }
+            // Tokenize only the retained text (the multimodal marker in generated
+            // text must never be interpreted as a request for an extra audio file).
+            for (auto id : common_tokenize(vocab, preview.prefix, false, true)) {
+                task.tokens.push_back(id);
+            }
+        }
         prepare_us = ggml_time_us() - prepare_start;
         task.params = server_schema::eval_llama_cmpl_schema(
             vocab, params, meta->logit_bias_eog,
             {{"n_predict", voxt_budget(fields, media.duration)}, {"temperature", 0}, {"cache_prompt", false},
              {"return_tokens", true}});
         task.params.voxt_final = true;
+        task.params.voxt_preview_step = preview.step;
+        task.params.voxt_preview_session = preview.session;
+        task.params.voxt_preview_final = preview.final;
         task.params.voxt_stop_on_loop = flag("stop_on_token_loop");
         task.params.voxt_eos = common_tokenize(vocab, "<|im_end|>", false, true).at(0);
         if (flag("stop_at_end_of_text")) {
@@ -166,7 +263,7 @@ server_http_res_ptr server_routes::voxt_transcriptions(const server_http_req & r
             response->error(result->to_json());
         } else if (result) {
             auto & final = static_cast<server_task_result_cmpl_final &>(*result);
-            response->ok({{"text", voxt_done(final, vocab, lang, false)["text"]}});
+            response->ok({{"text", voxt_done(final, vocab, lang, false, preview)["text"]}});
         }
         return response;
     }
@@ -174,7 +271,7 @@ server_http_res_ptr server_routes::voxt_transcriptions(const server_http_req & r
     response->content_type = "text/event-stream";
     response->headers["Cache-Control"] = "no-cache";
     response->status = 200;
-    response->set_next([res = response.get(), vocab, lang, metadata, prepare_us, &stopping](std::string & output) {
+    response->set_next([res = response.get(), vocab, lang, metadata, prepare_us, preview = std::move(preview), &stopping](std::string & output) {
         if (res->should_stop() || stopping.load() || !res->rd.has_next()) {
             return false;
         }
@@ -185,8 +282,8 @@ server_http_res_ptr server_routes::voxt_transcriptions(const server_http_req & r
             output = format_oai_sse({{"type", "error"}, {"error", {{"code", "transcription_failed"}}}});
         } else {
             auto & final = static_cast<server_task_result_cmpl_final &>(*result);
-            auto event = voxt_done(final, vocab, lang, metadata);
-            if (metadata && voxt_trace_enabled()) {
+            auto event = voxt_done(final, vocab, lang, metadata, preview);
+            if (metadata && (preview.step >= 0 || voxt_trace_enabled())) {
                 event["generation_metadata"]["input_prepare_ms"] = prepare_us / 1000.0;
             }
             output = format_oai_sse(event);

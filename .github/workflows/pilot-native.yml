@@ -1,0 +1,32 @@
+name: Pilot preview native HTP build
+on:
+  push:
+    branches: [verify/pilot-desktop-ui]
+    paths:
+      - native/**
+      - patches/llama-voxt.patch
+      - .github/workflows/pilot-native.yml
+permissions:
+  contents: read
+jobs:
+  native:
+    runs-on: windows-11-arm
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Build the ARM64 HTP host against the pinned SDK
+        shell: powershell
+        run: |
+          git config --global core.longpaths true
+          ./scripts/win-arm64/build_native.ps1 -BuildDirectory C:\vbuild -BackendOnly -Hexagon -ExternalHtpOps -InstallHexagonSdk -Jobs 4
+          $help = & C:\vbuild\hexagon\bin\qwen3_asr_server.exe --help
+          if ($LASTEXITCODE -ne 0 -or !($help -match 'cumulative-preview-v1')) { throw 'Preview protocol missing.' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: voxt-preview-htp-arm64
+          path: |
+            C:\vbuild\hexagon\verify_native_manifest.json
+            C:\vbuild\hexagon\bin\qwen3_asr_server.exe
+            C:\vbuild\hexagon\bin\OpenCL.dll
