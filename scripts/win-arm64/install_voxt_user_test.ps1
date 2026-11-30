@@ -81,26 +81,22 @@ try {
         [IO.Directory]::Move($stage,$dest)
         $stage = $null
     }
-    # Benchmark once per immutable pilot. Keep raw rows and retry an incomplete run.
-    $profileRoot = Join-Path $dest 'logs/preview-profile'
-    $profileSummary = Join-Path $profileRoot 'preview-summary.txt'
+    # Verification replays the three settings automatically. Daily launches use the shortcut.
     $profileFailure = $null
     try {
-        if (!(Test-Path -LiteralPath $profileSummary -PathType Leaf)) {
-            $python = (Get-Command python -CommandType Application -ErrorAction Stop | Select-Object -First 1).Source
-            Write-Host '[voxt] Profiling cumulative previews and exact encoder reuse on the public 18.5 s sample.'
-            & $python (Join-Path $PSScriptRoot 'measure_streaming_preview.py') --server (Join-Path $dest 'backend/qwen3_asr_server.exe') --assets $InstallDirectory --ops (Join-Path $dest 'ops') --logs $profileRoot | Out-Host
-            if ($LASTEXITCODE -ne 0) { throw "Preview profile failed. See $profileRoot" }
-        }
-        foreach ($line in (Get-Content -LiteralPath $profileSummary -Encoding UTF8)) {
-            $notes.Add($line)
-            Write-Host "[voxt] $line"
-        }
+        Write-Host '[voxt] Streaming cache comparison: Off, Basic and Enhanced on the same recorded speech.'
+        & (Join-Path $PSScriptRoot 'measure_streaming_cache.ps1') -InstallDirectory $InstallDirectory `
+            -BuildDirectory $BuildDirectory -LogDirectory $LogDirectory `
+            -Server (Join-Path $dest 'backend/qwen3_asr_server.exe') -OpsDirectory (Join-Path $dest 'ops')
     } catch {
-        $profileFailure = "Preview measurements incomplete: $($_.Exception.Message)"
-        $notes.Add($profileFailure)
+        $profileFailure = "Streaming cache comparison incomplete: $($_.Exception.Message)"
         Write-Warning $profileFailure
     }
+    $measurements = Join-Path $LogDirectory 'workflow_summary.txt'
+    if (Test-Path -LiteralPath $measurements) {
+        foreach ($line in (Get-Content -LiteralPath $measurements -Encoding UTF8)) { $notes.Add($line) }
+    }
+    if ($profileFailure) { $notes.Add($profileFailure) }
     $start = Join-Path $dest 'open_voxt_user_test.ps1'
     $shortcuts = [Environment]::GetFolderPath('DesktopDirectory')
     if ($shortcuts -and (Test-Path -LiteralPath $shortcuts)) {
@@ -116,7 +112,7 @@ try {
     }
     & $start
     $notes.Add("Voxt ARM64 desktop | $($release.tag) | open: $start")
-    $notes.Add('User check: tap Caps Lock in Notepad, speak for several seconds, watch the live preview, then tap again for final insertion.')
+    $notes.Add('Features > Transcribe: choose the streaming cache setting, then start a new recording with Caps Lock.')
     if ($profileFailure) { throw "Desktop started. $profileFailure" }
 } catch {
     $notes.Add("Pilot verification INCOMPLETE | $($_.Exception.Message)")

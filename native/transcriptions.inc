@@ -57,6 +57,7 @@ struct voxt_preview {
     int step = -1;
     bool final = false;
     std::string session;
+    std::string cache_mode;
     std::string prefix;
     size_t previous_tokens = 0;
     size_t prefix_tokens = 0;
@@ -66,6 +67,12 @@ struct voxt_preview {
 
 static voxt_preview voxt_read_preview(const json & fields, const llama_vocab * vocab, bool stream_metadata) {
     voxt_preview preview;
+    if (fields.contains("streaming_cache_mode")) {
+        preview.cache_mode = fields.at("streaming_cache_mode").get<std::string>();
+        if (preview.cache_mode != "off" && preview.cache_mode != "basic" && preview.cache_mode != "enhanced") {
+            throw std::invalid_argument("streaming_cache_mode must be off, basic or enhanced");
+        }
+    }
     if (!fields.contains("preview_step")) {
         if (fields.contains("previous_raw") || fields.contains("preview_final") || fields.contains("preview_session")) {
             throw std::invalid_argument("preview_step is required for cumulative preview");
@@ -152,6 +159,14 @@ static json voxt_done(server_task_result_cmpl_final & final, const llama_vocab *
             gen["pre_audio_prompt_positions"] = preview.before_audio;
             gen["prompt_cached_positions"] = stats.n_prompt_cached;
             gen["kv_prepare_us"] = stats.voxt_kv_prepare_us;
+            gen["streaming_cache_mode"] = preview.cache_mode.empty() ? "legacy" : preview.cache_mode;
+            gen["incremental_mel_used"] = stats.voxt_incremental_mel_used;
+            gen["incremental_mel_verified"] = stats.voxt_mel.verified;
+            gen["incremental_mel_mismatch"] = stats.voxt_mel.mismatch;
+            gen["incremental_mel_fallback"] = stats.voxt_incremental_mel_fallback;
+            gen["incremental_mel_reused_frames"] = stats.voxt_mel.reused_frames;
+            gen["incremental_mel_computed_frames"] = stats.voxt_mel.computed_frames;
+            gen["incremental_mel_us"] = stats.voxt_incremental_mel_us;
             gen["encoder_cache_hits"] = stats.voxt_encoder_cache_hits;
             gen["encoder_cache_misses"] = stats.voxt_encoder_cache_misses;
             gen["encoder_cache_eligible"] = stats.voxt_encoder_cache_eligible;
@@ -247,6 +262,7 @@ server_http_res_ptr server_routes::voxt_transcriptions(const server_http_req & r
         task.params.voxt_preview_step = preview.step;
         task.params.voxt_preview_session = preview.session;
         task.params.voxt_preview_final = preview.final;
+        task.params.voxt_streaming_cache_mode = preview.cache_mode;
         task.params.voxt_stop_on_loop = flag("stop_on_token_loop");
         task.params.voxt_eos = common_tokenize(vocab, "<|im_end|>", false, true).at(0);
         if (flag("stop_at_end_of_text")) {

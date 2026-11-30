@@ -46,9 +46,11 @@ def main():
         subprocess.run(["git", "-C", str(repo), "-c", "core.autocrlf=false", "archive",
                         f"--output={archive}", lock["public_commit"], "Voxt"], check=True)
         shutil.unpack_archive(archive, work)
-        for name in ["voxt-mlx-baseline.patch", "voxt-windows-desktop.patch"]:
-            patch = work / name
-            patch.write_bytes((ROOT / "patches" / name).read_bytes().replace(b"\r\n", b"\n"))
+        for path in [ROOT / "patches/voxt-mlx-baseline.patch", ROOT / "patches/voxt-windows-desktop.patch",
+                     ROOT / "tools/streaming-frontend/voxt-window-lookahead.patch",
+                     ROOT / "tools/streaming-frontend/voxt-streaming-cache-settings.patch"]:
+            patch = work / path.name
+            patch.write_bytes(path.read_bytes().replace(b"\r\n", b"\n"))
             subprocess.run(["git", "-c", "core.autocrlf=false", "apply", "--no-index",
                             "--include=Voxt/*", str(patch)], cwd=work,
                            env={**os.environ, "GIT_CEILING_DIRECTORIES": str(work.parent)}, check=True)

@@ -1,6 +1,6 @@
 # Streaming audio frontend experiments
 
-Pilot 1.3 already supports an exact encoder-window cache and a contiguous Target KV prefix cache. This directory contains two separate experiments for its cumulative previews.
+Pilot 1.4 runs the three-mode comparison from the default Windows verifier. bench_cache_modes.py replays the same public speech through off, basic and enhanced modes, warms each server, balances run order and checks text and token IDs against an uncached replay with matching sample endpoints. The desktop applies voxt-streaming-cache-settings.patch after voxt-window-lookahead.patch to persist the same setting in Features > Transcribe. The earlier Pilot 1.3 scheduling and frequency-domain experiments are described below.
 
 ## Preview scheduling
 
