@@ -114,7 +114,9 @@ static int run(const std::vector<std::string> & arguments) {
         "--mmproj", model_file(directory, "mmproj.gguf"),
         "--alias", model_name, "--host", "127.0.0.1", "--port", port,
         "--ctx-size", "8192", "--parallel", "1", "--temp", "0",
-        "--no-context-shift", "--fit", "off", "--no-webui",
+        // Keep preview KV tied to its live recording slot. The generic prompt
+        // cache matches uploads before the normalized audio IDs are assigned.
+        "--cache-ram", "0", "--no-context-shift", "--fit", "off", "--no-webui",
     };
     if (!draft_directory.empty()) {
         options.insert(options.end(), {"--model-draft", model_file(draft_directory, "draft-" + bits + ".gguf"),
