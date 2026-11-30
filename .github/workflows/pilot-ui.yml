@@ -1,0 +1,17 @@
+name: Pilot desktop startup
+on:
+  push:
+    branches: [verify/pilot-desktop-ui]
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-11-arm
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Launch the pinned ARM64 desktop and check its real window and helper
+        shell: powershell
+        run: ./scripts/win-arm64/test_pilot_ui.ps1
