@@ -6,8 +6,7 @@ $zip=Join-Path $base 'desktop.zip'
 $testAsset = Join-Path $PSScriptRoot 'ci_asset.json'
 if (Test-Path $testAsset) {
     $r=Get-Content -Raw $testAsset | ConvertFrom-Json
-    curl.exe -fLsS --max-time 90 -H "Authorization: Bearer $env:GH_TOKEN" -H "Accept: application/octet-stream" -o $zip $r.url
-    if ($LASTEXITCODE) {throw 'Candidate download failed'}
+    Copy-Item (Join-Path $PSScriptRoot 'candidate.zip') $zip
 } else {
     Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $zip
 }
