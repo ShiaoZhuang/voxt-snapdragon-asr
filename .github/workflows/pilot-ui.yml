@@ -17,3 +17,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: powershell
         run: ./scripts/win-arm64/test_pilot_ui.ps1
+      - name: Verify the installed launcher and reopen the same window
+        shell: powershell
+        run: ./scripts/win-arm64/test_launcher.ps1
