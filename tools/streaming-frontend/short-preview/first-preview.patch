@@ -1,0 +1,16 @@
+--- a/Voxt/internal/omni/cumulative.go
++++ b/Voxt/internal/omni/cumulative.go
+@@ -89,6 +89,13 @@
+ 		// immediately on Finish, even if its quiet boundary stays the same.
+ 		seal := len(pcm) > limit || len(pcm) == limit && !finished
+ 		available := previewReadyBytes(len(pcm), lookahead)
++        // Experiment: move only the first preview forward. Keep at most one
++        // preview before 4s, so a short final can reconsider every word.
++        if os.Getenv("VOXT_TEST_SHORT_PREVIEW") == "1" && len(pcm) < 2 * previewChunkBytes && !finished {
++            const first = sampleRate * 2 * 8 / 10
++            available = 0
++            if len(pcm) >= first { available = first }
++        }
+ 		if seal && lookahead {
+ 			// A quiet cut ends this segment; it needs no future microphone input.
+ 			available = max(available, limit)

@@ -4,7 +4,7 @@ param(
     [Parameter(Mandatory)][string]$BuildDirectory,
     [Parameter(Mandatory)][string]$LogDirectory,
     [switch]$FullReplay,
-    [ValidateSet('DesktopPilot', 'PreviewBoundary', 'Explore', 'Hetero', 'Queue', 'QnnReply', 'ConvLayout', 'LongPair', 'Fusion', 'Dispatch', 'Wait', 'QnnHtpAudio', 'HtpSuite', 'AudioEncoder', 'All', 'QnnLive', 'GgmlHexagon')][string]$Route = 'DesktopPilot'
+    [ValidateSet('DesktopPilot', 'ShortPreview', 'PreviewBoundary', 'Explore', 'Hetero', 'Queue', 'QnnReply', 'ConvLayout', 'LongPair', 'Fusion', 'Dispatch', 'Wait', 'QnnHtpAudio', 'HtpSuite', 'AudioEncoder', 'All', 'QnnLive', 'GgmlHexagon')][string]$Route = 'DesktopPilot'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -16,6 +16,16 @@ if ($FullReplay) {
 }
 if (!$PSBoundParameters.ContainsKey('Route') -and $env:VOXT_VERIFY_ROUTE) {
     $Route = $env:VOXT_VERIFY_ROUTE
+}
+# Older bootstrap copies omit -Route when launched without arguments.
+elseif (!$PSBoundParameters.ContainsKey('Route')) {
+    $repo = Split-Path -Parent (Split-Path -Parent $BuildDirectory)
+    $pilot = Join-Path $repo '.local/voxt-user-test/voxt-snapdragon-user-test-1-4/pilot.json'
+    if (Test-Path -LiteralPath $pilot -PathType Leaf) { $Route = 'ShortPreview' }
+}
+if ($Route -eq 'ShortPreview') {
+    & (Join-Path $PSScriptRoot 'measure_short_preview.ps1') -BuildDirectory $BuildDirectory -LogDirectory $LogDirectory
+    return
 }
 if ($Route -eq 'PreviewBoundary') {
     & (Join-Path $PSScriptRoot 'measure_preview_boundary.ps1') @paths
