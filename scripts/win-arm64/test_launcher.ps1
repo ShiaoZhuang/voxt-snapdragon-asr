@@ -41,10 +41,11 @@ function Get-FixtureProcesses([string]$Dir) {
 for ($i = 0; $i -lt 50 -and @(Get-FixtureProcesses $base).Count; $i++) { Start-Sleep -Milliseconds 100 }
 foreach ($p in @(Get-FixtureProcesses $base)) { $p.Kill(); $null = $p.WaitForExit(3000) }
 
-function Invoke-InstalledLauncher {
+function Invoke-InstalledLauncher([switch]$Reuse) {
     # Exercise production Win32 CreateProcess, the window probe, and EOF on the older outer verifier's pipes.
     $si = [Diagnostics.ProcessStartInfo]::new((Get-Process -Id $PID).Path)
     $si.Arguments = '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' + $launcher + '"'
+    if ($Reuse) { $si.Arguments += " -PreviewReuse" }
     $si.WorkingDirectory = $fixture
     $si.UseShellExecute = $false
     $si.RedirectStandardOutput = $true
@@ -57,6 +58,7 @@ function Invoke-InstalledLauncher {
         if (!$out.Wait(3000) -or !$err.Wait(3000)) { throw 'Desktop or helper retained a launcher output pipe.' }
         $output = $out.GetAwaiter().GetResult()
         Write-Host $output
+        if ($Reuse -and $output -notmatch 'reusing eligible encoder windows and Target KV') { throw 'No reuse launch marker.' }
         $errors = $err.GetAwaiter().GetResult()
         if ($errors) { Write-Host $errors }
         if ($child.ExitCode -ne 0) { throw "Production launcher exit code $($child.ExitCode)." }
@@ -68,7 +70,7 @@ function Invoke-InstalledLauncher {
 }
 
 try {
-    $appId = Invoke-InstalledLauncher
+    $appId = Invoke-InstalledLauncher -Reuse
     $app = Get-Process -Id $appId -ErrorAction Stop
     if ($app.Path -ne $appExe -or !$app.MainWindowHandle -or $app.MainWindowTitle -cne 'Voxt' -or !$app.Responding) {
         throw "Wrong or unresponsive desktop: PID $appId, HWND $($app.MainWindowHandle), title '$($app.MainWindowTitle)', exe '$($app.Path)'."

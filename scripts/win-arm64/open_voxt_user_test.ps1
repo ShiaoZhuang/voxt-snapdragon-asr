@@ -1,6 +1,6 @@
 # Installed alongside the frozen application and backend. No fetch or compile.
 [CmdletBinding()]
-param([switch]$VerifyOnly)
+param([switch]$VerifyOnly, [switch]$PreviewReuse)
 $ErrorActionPreference = 'Stop'
 $config = Get-Content -Raw -Encoding UTF8 -LiteralPath (Join-Path $PSScriptRoot 'pilot.json') | ConvertFrom-Json
 $exe = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'desktop/Voxt.exe'))
@@ -154,6 +154,9 @@ public static class VoxtPilotProcess {
 }
 
 if ($existing) {
+    if ($PreviewReuse) {
+        throw "To start a new session with encoder and Target KV reuse, first close the running pilot. $(Get-QuitInstructions $existing.Id)"
+    }
     $app = $existing
     $run = Get-PilotRun $app $logDir
     if (!$run) {
@@ -164,6 +167,11 @@ if ($existing) {
     foreach ($key in $config.RemoveEnvironment) { [Environment]::SetEnvironmentVariable($key, $null, 'Process') }
     foreach ($pair in $config.Environment.PSObject.Properties) {
         [Environment]::SetEnvironmentVariable($pair.Name, [string]$pair.Value, 'Process')
+    }
+    if ($PreviewReuse) {
+        $env:VOXT_EXPERIMENTAL_ENCODER_CACHE = '1'
+        $env:VOXT_EXPERIMENTAL_TARGET_KV = '1'
+        Write-Host '[voxt] Live preview: reusing eligible encoder windows and Target KV for this launch.'
     }
     $env:VOXTNEW_OMNI_RUNTIME = Join-Path $PSScriptRoot 'backend/qwen3_asr_server.exe'
     $env:VOXTNEW_HELPER = Join-Path $PSScriptRoot 'desktop/voxtnew-helper.exe'
