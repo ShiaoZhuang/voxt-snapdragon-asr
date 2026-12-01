@@ -331,13 +331,13 @@ func run() error {
 		fmt.Println("Ready.")
 		return nil
 	}
-	cmd := exec.Command(filepath.Join(dir, "Voxt.exe"))
+	cmd := exec.Command(filepath.Join(dir, "Snap-Voxt.exe"))
 	cmd.Dir = dir
 	return cmd.Start()
 }
 func main() {
 	if err := run(); err != nil {
-		fmt.Fprintln(os.Stderr, "Voxt:", err)
+		fmt.Fprintln(os.Stderr, "Snap-Voxt:", err)
 		if len(os.Args) == 1 && runtime.GOOS == "windows" {
 			fmt.Fprintln(os.Stderr, "Press Enter to close.")
 			bufio.NewReader(os.Stdin).ReadString('\n')

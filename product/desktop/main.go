@@ -36,13 +36,13 @@ type desktop struct {
 }
 
 func main() {
-	mygo.App.SetName("Voxt")
+	mygo.App.SetName("Snap-Voxt")
 	if !mygo.App.RequestSingleInstanceLock() {
 		return
 	}
 	a := &desktop{status: "正在准备本地听写…"}
 	mygo.App.WhenReady(func() {
-		a.win = mygo.NewWindow(mygo.WindowOptions{Title: "Voxt", Width: 660, Height: 490, Content: ui.View(a.view)})
+		a.win = mygo.NewWindow(mygo.WindowOptions{Title: "Snap-Voxt", Width: 660, Height: 490, Content: ui.View(a.view)})
 		a.win.Show()
 		mygo.App.OnSecondInstance(func([]string, string) { a.win.Update(func() { a.win.Restore(); a.win.Show(); a.win.Focus() }) })
 		a.start()
@@ -114,7 +114,7 @@ func (a *desktop) start() {
 	profile(root)
 	for _, name := range []string{"voxtnew-helper.exe", "backend/qwen3_asr_server.exe", "backend/OpenCL.dll", "backend/libggml-htp-v73.so", "backend/libggml-htp.cat", "models/target.gguf", "models/mmproj.gguf", "models/draft-4.gguf"} {
 		if f, e := os.Stat(filepath.Join(root, name)); e != nil || !f.Mode().IsRegular() {
-			a.status = "缺少安装文件 " + name + "。请重新打开便携目录最外层的 Voxt.exe。"
+			a.status = "缺少安装文件 " + name + "。请重新打开便携目录最外层的 Snap-Voxt.exe。"
 			return
 		}
 	}
@@ -129,7 +129,7 @@ func (a *desktop) start() {
 	a.speech = speech
 	a.sample = filepath.Join(root, "test", "sample.wav")
 	bus := core.NewBus()
-	a.helper = helper.New(helper.Config{Bin: filepath.Join(root, "voxtnew-helper.exe"), Bus: bus, AppVersion: "1.5.0", OnNotify: func(m proto.Message) {
+	a.helper = helper.New(helper.Config{Bin: filepath.Join(root, "voxtnew-helper.exe"), Bus: bus, AppVersion: "1.5.1", OnNotify: func(m proto.Message) {
 		if m.Method != proto.MethodHotkeyEvent {
 			return
 		}

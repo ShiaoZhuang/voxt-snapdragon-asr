@@ -1,4 +1,4 @@
-"""Build the Voxt 1.5 desktop and recording helper for Windows ARM64."""
+"""Build the Snap-Voxt desktop and recording helper for Windows ARM64."""
 import argparse
 import json
 import os
@@ -55,7 +55,7 @@ def build(repo, payload):
         go = subprocess.check_output(["go","env","GOVERSION"],cwd=src,env=env,text=True).strip()
         win = {**env,"GOOS":"windows","GOARCH":"arm64","GOTOOLCHAIN":go}
         for cwd, target, name, flags in [
-            (src,"./cmd/voxt-desktop","Voxt.exe","-s -w -H=windowsgui"),
+            (src,"./cmd/voxt-desktop","Snap-Voxt.exe","-s -w -H=windowsgui"),
             (ROOT / "native/windows-helper",".","voxtnew-helper.exe","-s -w -X main.enterpriseNativeEditOnly=yes"),
         ]:
             subprocess.run(["go","build","-buildvcs=false","-trimpath","-ldflags",flags,"-o",str(payload / name), target],
