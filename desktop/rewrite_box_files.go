@@ -47,7 +47,12 @@ func (a *app) boxChoose(images bool) {
 	gen := a.boxGen
 	title := i18n.T("Choose file…")
 	filter := mygo.FileFilter{Name: i18n.T("Text or PDF"), Extensions: []string{"txt", "md", "pdf"}}
-	if images {
+	if offlineDesktop {
+		if images {
+			return
+		}
+		filter = mygo.FileFilter{Name: i18n.T("Text files"), Extensions: []string{"txt", "md"}}
+	} else if images {
 		title = i18n.T("Choose images…")
 		filter = mygo.FileFilter{Name: i18n.T("Images"), Extensions: []string{"png", "jpg", "jpeg", "gif"}}
 	}
@@ -130,6 +135,11 @@ func (a *app) boxPasteClipboardTextAt(text string, index, start, end int) {
 }
 
 func (a *app) boxReadInputFile(path string) {
+	if ext := strings.ToLower(filepath.Ext(path)); offlineDesktop && ext != ".txt" && ext != ".md" {
+		a.box.err = i18n.T("Choose a .txt or .md file.")
+		a.boxSync()
+		return
+	}
 	gen := a.boxGen
 	seq := a.boxReserve()
 	source := filepath.Base(path)

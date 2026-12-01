@@ -63,6 +63,9 @@ func (a *app) openMeetings() {
 		Context:         a.meetingTranscriptContext,
 		SystemCaptureOK: a.systemCaptureOK,
 		Warn: func(msg string) {
+			if offlineDesktop {
+				msg = "meeting processing warning"
+			}
 			a.post(func() {
 				a.logs.Append(core.LogEntry{Time: time.Now(), Source: meetingLogSource, Level: core.SeverityWarning, Message: msg})
 			})
@@ -287,5 +290,9 @@ func (a *app) meetingDiscard() {
 // (11-15, Start meeting without the speech model).
 func (a *app) meetingFailed(what, msg string, err error) {
 	a.toast(msg)
-	a.logs.Append(core.LogEntry{Time: time.Now(), Source: meetingLogSource, Level: core.SeverityWarning, Message: what + ": " + err.Error()})
+	detail := what
+	if !offlineDesktop {
+		detail += ": " + err.Error()
+	}
+	a.logs.Append(core.LogEntry{Time: time.Now(), Source: meetingLogSource, Level: core.SeverityWarning, Message: detail})
 }

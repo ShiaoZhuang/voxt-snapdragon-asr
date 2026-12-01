@@ -6,10 +6,10 @@ import (
 	"encoding/json"
 	"net"
 	"net/http"
+	"os"
 	"runtime"
 	"strings"
 	"sync"
-	"syscall"
 	"testing"
 	"time"
 
@@ -565,7 +565,12 @@ func TestLiveServerDies(t *testing.T) {
 	pcm := tone(2500*time.Millisecond, 0.3)
 	sendAll(t, st, pcm)
 	pid := f.records("launch")[0].PID
-	if err := syscall.Kill(pid, syscall.SIGKILL); err != nil {
+	p, err := os.FindProcess(pid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Release()
+	if err := p.Kill(); err != nil {
 		t.Fatal(err)
 	}
 	f.waitLogged(t, "exited unexpectedly")

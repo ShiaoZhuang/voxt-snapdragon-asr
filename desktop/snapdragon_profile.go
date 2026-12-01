@@ -15,6 +15,7 @@ func useSnapdragonProfile(root string) {
 	}
 	backend := filepath.Join(root, "backend")
 	for key, value := range map[string]string{
+		"MYGO_SQLITE_LIBRARY":    filepath.Join(root, "mygo-sqlite3.dll"),
 		"VOXTNEW_OMNI_RUNTIME":   filepath.Join(backend, "qwen3_asr_server.exe"),
 		"VOXTNEW_HELPER":         filepath.Join(root, "voxtnew-helper.exe"),
 		"VOXT_SNAPDRAGON_MODELS": filepath.Join(root, "models"),

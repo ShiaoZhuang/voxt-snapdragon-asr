@@ -121,7 +121,7 @@ func rewriteBoxView(context *ui.Context, state rewriteBoxViewState, actions rewr
 					ui.Text(context, state.Subtitle).FontSize(12).TextColor(ovText2).Grow(1).MinWidth(0).SingleLine().Ellipsis("…").Tooltip(state.Subtitle)
 				})
 			}
-			if state.ShowTip {
+			if state.ShowTip && !offlineDesktop {
 				ui.Row(context.Key("box-tip")).Shrink(0).Padding(6, 8, 6, 8).Gap(8).Radius(6).Background(ui.RGBA(255, 255, 255, 0.06)).AlignItems(ui.Center).Children(func() {
 					ui.Text(context, i18n.T("Speak what to do. Type, paste or drop images to add material. Enter sends.")).FontSize(12).TextColor(ovText2).Grow(1).MinWidth(0)
 					if cardCapsule(context.Key("box-got-it"), i18n.T("Got it"), "") {
@@ -203,7 +203,7 @@ func rewriteBoxView(context *ui.Context, state rewriteBoxViewState, actions rewr
 				}
 				ui.Popover(context, add, &local.addOpen, func() {
 					ui.Column(context).MinWidth(180).Children(func() {
-						if menuRow(context.Key("box-choose-images"), i18n.T("Choose images…"), false) {
+						if !offlineDesktop && menuRow(context.Key("box-choose-images"), i18n.T("Choose images…"), false) {
 							local.addOpen = false
 							actions.chooseImages()
 						}
@@ -227,8 +227,10 @@ func rewriteBoxView(context *ui.Context, state rewriteBoxViewState, actions rewr
 				ui.Text(context, "·").FontSize(11).TextColor(ovText2).SingleLine()
 				keycap(context, "Esc")
 				ui.Text(context, i18n.T("close")).FontSize(11).TextColor(ovText2).SingleLine()
-				ui.Text(context, "·").FontSize(11).TextColor(ovText2).SingleLine()
-				ui.Text(context, i18n.T("paste or drop up to 4 images")).FontSize(11).TextColor(ovText2).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+				if !offlineDesktop {
+					ui.Text(context, "·").FontSize(11).TextColor(ovText2).SingleLine()
+					ui.Text(context, i18n.T("paste or drop up to 4 images")).FontSize(11).TextColor(ovText2).SingleLine().Ellipsis("…").MinWidth(0).Shrink(1)
+				}
 			})
 		})
 	})

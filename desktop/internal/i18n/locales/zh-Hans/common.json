@@ -1,4 +1,6 @@
 {
+  "Choose a .txt or .md file.": "请选择 .txt 或 .md 文件。",
+  "Text files": "文本文件",
   "Open microphone settings": "打开麦克风设置",
   "Allow desktop apps to use your microphone in Windows Settings.": "在 Windows 设置中允许桌面应用访问麦克风。",
   "Open the launcher to restore the local speech model.": "请打开启动器，修复本地语音识别模型。",

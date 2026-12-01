@@ -35,7 +35,7 @@ func sourceKeys(t *testing.T) (keys map[string]string, dynamic []string, usage m
 		}
 		if d.IsDir() {
 			name := d.Name()
-			top := filepath.Dir(path) == moduleRoot
+			top := filepath.ToSlash(filepath.Dir(path)) == moduleRoot
 			if path != moduleRoot && (strings.HasPrefix(name, ".") || top && (name == "helper" || name == "third_party") || name == "build" || name == "testdata") {
 				return filepath.SkipDir
 			}
@@ -75,7 +75,7 @@ func sourceKeys(t *testing.T) (keys map[string]string, dynamic []string, usage m
 				return true
 			}
 			pos := fset.Position(call.Pos()).String()
-			rel := strings.TrimPrefix(path, moduleRoot+"/")
+			rel := strings.TrimPrefix(filepath.ToSlash(path), moduleRoot+"/")
 			lit := func(i int) (string, bool) {
 				if i >= len(call.Args) {
 					return "", false

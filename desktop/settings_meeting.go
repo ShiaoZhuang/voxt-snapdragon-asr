@@ -74,7 +74,9 @@ func meetingLLMSettings(c *ui.Context, state settingsMeetingViewState, actions s
 func meetingCorrectionStyleSettings(c *ui.Context, state settingsMeetingViewState, actions settingsMeetingActions, local *meetingSettingsUI) {
 	t := c.Theme()
 	sectionTitle(c, i18n.T("Transcript correction"))
-	caption(c, i18n.T("Choose how the language model corrects the transcript. It still keeps every line and uses your dictionary and Speech context."))
+	if !offlineDesktop {
+		caption(c, i18n.T("Choose how the language model corrects the transcript. It still keeps every line and uses your dictionary and Speech context."))
+	}
 	input := ui.TextArea(c.Key("mt-correction-style"), &local.correction.text).Label(i18n.T("Correction style for meeting transcripts")).
 		Placeholder(i18n.T("For example: keep the conversation's original tone; use concise sentences; keep English product names in English.")).MinHeight(px(t, 96))
 	actions.autosaveMeetingCorrectionStyle(input.Changed(), input.Focused())

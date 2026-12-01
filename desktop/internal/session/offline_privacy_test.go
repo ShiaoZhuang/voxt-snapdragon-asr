@@ -8,6 +8,8 @@ import (
 	"os"
 	"testing"
 
+	"github.com/sgl-project/sglang-omni/Voxt/internal/store"
+
 	"github.com/sgl-project/sglang-omni/Voxt/internal/settings"
 )
 
@@ -65,5 +67,23 @@ func TestRC2DictationPrivacy(t *testing.T) {
 				t.Fatalf("recordings on disk %v: %v", files, err)
 			}
 		})
+	}
+}
+
+func TestRC2RewriteTextOnly(t *testing.T) {
+	model := &fakeLLM{text: "A revised message."}
+	h := newHarness(t, nil, model, func(c *Config, s *settings.Settings) {
+		s.Privacy.SendWindow, s.Privacy.SendClipboardImage = true, true
+		c.Window = func(context.Context, int) ([]byte, error) { t.Error("screenshot read"); return nil, nil }
+		c.ClipboardImage = func(context.Context) ([]byte, error) { t.Error("clipboard read"); return nil, nil }
+	})
+	_, err := h.m.Start(StartRequest{Kind: store.KindRewrite, Box: true, Target: slack, Text: &TextInput{Raw: "rewrite", Selection: "explicit text"}, Images: [][]byte{[]byte("image")}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	end := h.rec.wait(t)
+	reqs := model.requests()
+	if end.State != Done || end.ImageHint != "" || len(reqs) != 1 || len(reqs[0].Images) > 0 || reqs[0].ImagesRequired {
+		t.Fatalf("unexpected Rewrite request: state=%s hint=%q requests=%d", end.State, end.ImageHint, len(reqs))
 	}
 }

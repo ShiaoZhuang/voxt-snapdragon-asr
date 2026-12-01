@@ -351,6 +351,9 @@ func (a *app) boxRemoveAutoImage() {
 // image file copied in Finder comes through the helper (HEIC too); text
 // pastes as ever. It reports whether the key was taken.
 func (a *app) boxPaste(svc uiServices) bool {
+	if offlineDesktop {
+		return false // allow the editor to paste explicitly selected text only
+	}
 	formats := svc.ClipboardFormats()
 	has := func(f transfer.Format) bool { return slices.Contains(formats, f) }
 	switch {
@@ -380,7 +383,7 @@ func (a *app) boxPaste(svc uiServices) bool {
 
 // boxDrop takes picture files dropped on the box.
 func (a *app) boxDrop(files []string) {
-	if !a.box.open {
+	if offlineDesktop || !a.box.open {
 		return
 	}
 	remaining := max(0, boxMaxImages-len(a.box.images)-a.boxPending)

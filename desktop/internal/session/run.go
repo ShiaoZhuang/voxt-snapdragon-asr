@@ -172,7 +172,7 @@ func (r *run) firstState() State {
 func (r *run) canSelect() bool {
 	cfg := r.m.cfg
 	t := r.req.Target
-	return cfg.Select != nil && !r.req.Try && t.PID != 0 && (cfg.Self == 0 || t.PID != cfg.Self) &&
+	return !settings.OfflineDesktop && cfg.Select != nil && !r.req.Try && t.PID != 0 && (cfg.Self == 0 || t.PID != cfg.Self) &&
 		(r.req.Kind == store.KindTranslate || r.req.Kind == store.KindRewrite)
 }
 
