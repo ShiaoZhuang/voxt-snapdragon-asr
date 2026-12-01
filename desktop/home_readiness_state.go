@@ -1,8 +1,6 @@
 package main
 
 import (
-	"runtime"
-
 	"github.com/sgl-project/sglang-omni/Voxt/internal/dictation"
 	"github.com/sgl-project/sglang-omni/Voxt/internal/helper"
 	"github.com/sgl-project/sglang-omni/Voxt/internal/hotkey"
@@ -124,6 +122,19 @@ func buildHomeSpeechReadiness(translator *i18n.Translator, input homeReadinessIn
 // buildHomeShortcutReadiness says whether Transcribe's first shortcut works.
 func buildHomeShortcutReadiness(translator *i18n.Translator, features settings.Features, installed bool) homeReadinessViewState {
 	state := homeReadinessViewState{Key: "home-keys", Title: translator.T("Shortcut")}
+	if offlineDesktop {
+		label := windowsBindingLabel(windowsBinding(features.Transcribe.Hotkeys))
+		if label != "" && installed {
+			state.OK, state.Text = true, label
+		} else {
+			if label == "" {
+				label = translator.T("None")
+			}
+			state.Kind, state.Text = "warn", translator.T("Shortcut unavailable: %s", label)
+			state.Action, state.Fix = translator.T("Open Transcribe"), homeFixTranscribe
+		}
+		return state
+	}
 	hotkeys := hotkey.HotkeysOf(features, hotkey.Transcribe)
 	if len(hotkeys) == 0 {
 		state.Kind = "warn"
@@ -139,11 +150,6 @@ func buildHomeShortcutReadiness(translator *i18n.Translator, features settings.F
 			state.Action, state.Fix = translator.T("Open Transcribe"), homeFixTranscribe
 			return state
 		}
-	}
-	if runtime.GOOS == "windows" && !installed {
-		state.Kind = "warn"
-		state.Text = translator.T("Shortcut unavailable: %s", uitext.HotkeyTextFor(translator, hotkeys[0].Keys))
-		return state
 	}
 	state.OK, state.Text = true, uitext.HotkeyTextFor(translator, hotkeys[0].Keys)
 	if hotkey.NeedsTap(hotkeys[0]) && !installed {

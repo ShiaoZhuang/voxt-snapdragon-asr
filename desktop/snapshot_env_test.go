@@ -39,7 +39,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"syscall"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -117,11 +116,8 @@ func lockSnapRoot(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB) != nil {
-		t.Logf("waiting for another snapshot run to release %s.lock", root)
-		if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
-			t.Fatal(err)
-		}
+	if err := lockSnapshotFile(lock); err != nil {
+		t.Fatal(err)
 	}
 	empty := func() {
 		if err := os.RemoveAll(root); err != nil {

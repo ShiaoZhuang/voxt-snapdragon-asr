@@ -4,6 +4,8 @@ import (
 	"context"
 	"time"
 
+	"github.com/sgl-project/sglang-omni/Voxt/internal/settings"
+
 	"github.com/sgl-project/sglang-omni/Voxt/internal/store"
 )
 
@@ -106,6 +108,14 @@ func (m *Manager) interrupt(ctx context.Context, id string) error {
 	}
 	if m.cancel != nil {
 		m.cancel()
+	}
+	if settings.OfflineDesktop {
+		m.state, m.snap.State = StateAsking, StateAsking
+		m.snap.Elapsed = m.timeline.Elapsed()
+		s := m.snap
+		m.mu.Unlock()
+		m.notify(s)
+		return nil
 	}
 	ended := m.cfg.Now()
 	elapsed := m.timeline.Elapsed()

@@ -84,13 +84,16 @@ func (a *app) meetingTrackASR(ctx context.Context, src meeting.Source) (meeting.
 	// The dictionary terms and speech context dictation sends (#3988); a
 	// dictionary that will not read leaves the meeting without terms.
 	var hints []string
-	if a.prefs.Dictionary.Enabled {
+	if !offlineDesktop && a.prefs.Dictionary.Enabled {
 		if terms, err := a.lib.store.Dictionary().List(ctx, ""); err == nil {
 			hints = session.SpeechHints(a.prefs, terms)
 		}
 	}
 	// What dictation's speechContext gives an on-device model: no service template.
-	prompt := strings.TrimSpace(a.prefs.Dictionary.SpeechContext)
+	prompt := ""
+	if !offlineDesktop {
+		prompt = strings.TrimSpace(a.prefs.Dictionary.SpeechContext)
+	}
 	ta := meeting.TrackASR{Caps: caps, Lang: l, Prompt: prompt, Hints: hints, StreamReq: asr.StreamRequest{Lang: l, Prompt: prompt, Hints: hints}}
 	if ft, ok := p.(asr.FileTranscriber); ok && caps.File {
 		ta.File = ft

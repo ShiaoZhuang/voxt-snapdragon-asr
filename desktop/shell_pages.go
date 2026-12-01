@@ -57,7 +57,7 @@ var shortcutPages = []string{"/home", "/history", "/transcribe", "/translate", "
 // pageHidden reports whether path is the page of a feature the user hid
 // (settings.Features.Hidden, whose ids are the pages' paths).
 func (a *app) pageHidden(path string) bool {
-	return (offlineDesktop && path == "/app-enhancement") || a.prefs.Features.IsHidden(strings.TrimPrefix(path, "/"))
+	return a.prefs.Features.IsHidden(strings.TrimPrefix(path, "/"))
 }
 
 // pages are every page of the sidebar, in its order: the router's pages,

@@ -207,6 +207,9 @@ func (a *app) meetingReprocess(id string) {
 // meetingTranscriptContext is the dictionary and speech context a
 // transcript's correction gets, as dictation's clean-up has them.
 func (a *app) meetingTranscriptContext(ctx context.Context) meeting.TranscriptContext {
+	if offlineDesktop {
+		return meeting.TranscriptContext{}
+	}
 	d := a.prefs.Dictionary
 	tc := meeting.TranscriptContext{Notes: session.PromptDictionary(a.prefs), Speech: d.SpeechContext}
 	if d.Enabled && d.Glossary {

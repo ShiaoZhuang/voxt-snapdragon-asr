@@ -73,7 +73,12 @@ func (a *app) setDock(on bool) {
 }
 
 func (a *app) setCloseToTray(on bool) {
-	a.updateSettings(func(current *settings.Settings) { current.General.CloseToTray = on })
+	a.updateSettings(func(current *settings.Settings) {
+		current.General.CloseToTray = on
+		if offlineDesktop && on {
+			current.General.MenuBar = true
+		}
+	})
 }
 
 func (a *app) setOpenAtLogin(on bool) {

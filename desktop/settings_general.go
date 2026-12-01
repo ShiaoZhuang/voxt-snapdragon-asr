@@ -61,7 +61,7 @@ func generalSettings(c *ui.Context, state settingsGeneralViewState, actions sett
 		closeHint = i18n.T("Shortcuts remain active. To exit, choose Quit from the notification area.")
 	}
 	settingRow(c, "close-to-tray", i18n.T("Keep running when the window closes"), closeHint, func() {
-		sw := ui.Switch(c.Key("close-to-tray-switch"), &local.closeToTray).Label(i18n.T("Keep running when the window closes")).Disabled(!state.MenuBar)
+		sw := ui.Switch(c.Key("close-to-tray-switch"), &local.closeToTray).Label(i18n.T("Keep running when the window closes")).Disabled(!offlineDesktop && !state.MenuBar)
 		if sw.Changed() {
 			actions.setCloseToTray(local.closeToTray)
 		}

@@ -84,13 +84,13 @@ func dictionaryPage(c *ui.Context, state *dictionaryViewState, actions dictionar
 	})
 	pageBody(c).Children(func() {
 		if !offlineDesktop {
-		ui.Row(c).Padding(px(t, sp1), px(t, sp6), 0).Shrink(0).Children(func() {
-			segmentedFit(c.Key("dict-tab"), &local.tab, i18n.T("Terms"), i18n.T("Personal dictionary")).Label(i18n.T("Dictionary view"))
-		})
-		if local.tab == dictNotesTab {
-			dictionaryNotesView(c, &state.Notes, actions, local)
-			return
-		}
+			ui.Row(c).Padding(px(t, sp1), px(t, sp6), 0).Shrink(0).Children(func() {
+				segmentedFit(c.Key("dict-tab"), &local.tab, i18n.T("Terms"), i18n.T("Personal dictionary")).Label(i18n.T("Dictionary view"))
+			})
+			if local.tab == dictNotesTab {
+				dictionaryNotesView(c, &state.Notes, actions, local)
+				return
+			}
 		}
 		hits := findHits(state.ListFor, len(state.Terms), func(index int) []string { return termTexts(state.Terms[index]) })
 		if local.find.advance(hits[len(state.Terms)]) {

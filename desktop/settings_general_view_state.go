@@ -70,6 +70,9 @@ func buildSettingsGeneralViewState(translator *i18n.Translator, prefs settings.S
 		state.AvailableLanguages = append(state.AvailableLanguages, settingsLanguageViewState{Code: code, Label: settingsLanguageLabel(translator, code)})
 	}
 	for _, featureID := range []string{settings.HideTranslate, settings.HideRewrite, settings.HideAppEnhancement, settings.HideNotes, settings.HideMeetings} {
+		if offlineDesktop && featureID == settings.HideAppEnhancement {
+			continue
+		}
 		state.Features = append(state.Features, settingsFeatureViewState{
 			ID: featureID, Title: settingsFeatureTitle(translator, featureID), Shown: !prefs.Features.IsHidden(featureID),
 		})

@@ -147,6 +147,10 @@ func meetingOverlayBar(c *ui.Context, state meetingOverlayViewState, model meeti
 }
 
 func meetingModeCapsule(c *ui.Context, state meetingOverlayViewState, actions meetingOverlayActions, local *meetingOverlayLocalUI) {
+	if offlineDesktop {
+		ui.Text(c, state.ModeTitle).Tooltip(state.ModeHint).FontSize(11).SingleLine()
+		return
+	}
 	open := local.menu == meetingMenuMode
 	button := ui.ButtonBase(c.Key("mt-mode")).Height(layout.CardBtn).Padding(0, 10-layout.Border).Radius(layout.CardBtn / 2).Shrink(0).
 		Label(i18n.T("Meeting mode")).Checked(open).Tooltip(state.ModeHint)

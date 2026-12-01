@@ -12,14 +12,16 @@ func featureModels(c *ui.Context, feature string, state *featureModelsViewState,
 	if offlineDesktop {
 		sectionTitle(c, i18n.T("Models"))
 	} else {
-	sectionTitleTip(c, i18n.T("Models"), i18n.T("Automatic uses the recommended speech model and your first language model. With no speech model installed, it uses a remote speech service you set up."))
+		sectionTitleTip(c, i18n.T("Models"), i18n.T("Automatic uses the recommended speech model and your first language model. With no speech model installed, it uses a remote speech service you set up."))
 	}
 	for _, item := range state.Before {
 		featureModelNotice(c, prefix, item, actions)
 	}
-	featureModelSelectRow(c, prefix+"-asr", i18n.T("Speech recognition"), state.ASRLabel, &local.asr, &state.ASR, func(id string) {
-		actions.selectFeatureModel(feature, "asr", id)
-	})
+	if !offlineDesktop {
+		featureModelSelectRow(c, prefix+"-asr", i18n.T("Speech recognition"), state.ASRLabel, &local.asr, &state.ASR, func(id string) {
+			actions.selectFeatureModel(feature, "asr", id)
+		})
+	}
 	featureModelStatus(c, state.ASRStatus, actions)
 	if state.StreamingCacheMode != "" {
 		modes := []string{"off", "basic", "enhanced"}

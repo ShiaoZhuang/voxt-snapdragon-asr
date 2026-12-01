@@ -55,7 +55,9 @@ const (
 )
 
 // IsHidden reports whether feature id is hidden (Features.Hidden).
-func (f Features) IsHidden(id string) bool { return slices.Contains(f.Hidden, id) }
+func (f Features) IsHidden(id string) bool {
+	return (OfflineDesktop && id == HideAppEnhancement) || slices.Contains(f.Hidden, id)
+}
 
 // CardSizeSteps is how many sizes the answer card has.
 const CardSizeSteps = 4

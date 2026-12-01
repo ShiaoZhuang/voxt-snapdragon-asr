@@ -183,6 +183,9 @@ func buildFeatureModelStatus(translator *i18n.Translator, key string, input feat
 			Actions:  buildModelActions(translator, modelsViewStateInput{ModelDeciding: deciding}, *model, status),
 			Progress: buildModelProgress(translator, *model, status),
 		}
+		if offlineDesktop && model.ID == models.ASRAccurate {
+			state.Text = model.Name + " + DFlash (Q4_0) · " + modelSizeTextFor(translator, *model, status)
+		}
 		if status.Err != nil && !status.Downloading {
 			message, detail := uitext.DownloadErrorTextFor(translator, status.Err)
 			state.Error = &modelErrorViewState{Message: message, Detail: detail, RetryLabel: translator.T("Try again")}

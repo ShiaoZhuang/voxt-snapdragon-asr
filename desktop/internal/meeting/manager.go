@@ -124,6 +124,11 @@ func (m *Manager) Start(ctx context.Context, req StartRequest) (string, error) {
 	if err := os.MkdirAll(audioDir, 0o755); err != nil {
 		return fail(err)
 	}
+	if settings.OfflineDesktop {
+		if err := os.WriteFile(filepath.Join(audioDir, pendingConsent), nil, 0o600); err != nil {
+			return fail(err)
+		}
+	}
 	mt := store.Meeting{
 		ID: id, CreatedAt: started, Status: store.MeetingRecording,
 		Mode: toStoreMode(req.Mode), Audio: folder,
@@ -298,13 +303,14 @@ func (m *Manager) Finish(ctx context.Context, id string) error {
 		DurationMS: elapsed.Milliseconds(), Audio: m.id,
 	}
 	if !keep {
+		m.snap.Elapsed = elapsed
 		m.state = StateAsking
 		m.snap.State = StateAsking
 		mt.Status = store.MeetingAsking
 		m.mu.Unlock()
-		_ = m.cfg.Store.UpdateMeeting(ctx, mt)
+		err := m.cfg.Store.UpdateMeeting(ctx, mt)
 		m.notify(m.Current())
-		return nil
+		return err
 	}
 	m.snap.Elapsed = elapsed
 	if m.cfg.Settings().NoFinalPass || m.cfg.ASR == nil {
@@ -345,7 +351,13 @@ func (m *Manager) Finish(ctx context.Context, id string) error {
 // Save keeps an asking-state meeting.
 func (m *Manager) Save(ctx context.Context, id string) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	defer func() {
+		s := m.snap
+		m.mu.Unlock()
+		if s.State == StateIdle {
+			m.notify(s)
+		}
+	}()
 	if err := m.requireID(id); err != nil {
 		return err
 	}
@@ -359,6 +371,9 @@ func (m *Manager) Save(ctx context.Context, id string) error {
 	}
 	if err := m.cfg.Store.UpdateMeeting(ctx, mt); err != nil {
 		return err
+	}
+	if settings.OfflineDesktop {
+		_ = os.Remove(filepath.Join(m.cfg.Dir, id, pendingConsent)) // a committed row is already safe on recovery
 	}
 	meetingID := m.id
 	auto := !settings.OfflineDesktop && !m.cfg.Settings().NoAutoSummary
@@ -376,16 +391,29 @@ func (m *Manager) Save(ctx context.Context, id string) error {
 // Discard drops the meeting and deletes its files.
 func (m *Manager) Discard(ctx context.Context, id string) error {
 	m.mu.Lock()
-	defer m.mu.Unlock()
+	defer func() {
+		s := m.snap
+		m.mu.Unlock()
+		if s.State == StateIdle {
+			m.notify(s)
+		}
+	}()
 	if err := m.requireID(id); err != nil {
 		return err
 	}
 	if !m.state.Active() && m.state != StateAsking {
 		return fmt.Errorf("meeting: not active")
 	}
-	folder := filepath.Join(m.cfg.Dir, m.id)
-	_ = m.cfg.Store.DeleteMeeting(ctx, m.id)
-	_ = os.RemoveAll(folder)
+	if m.cancel != nil {
+		m.cancel()
+	}
+	m.stopAllTracksLocked()
+	if m.archive != nil {
+		_ = m.archive.Close()
+	}
+	if err := m.removeCapture(ctx, m.id); err != nil {
+		return err
+	}
 	m.resetIdle()
 	return nil
 }

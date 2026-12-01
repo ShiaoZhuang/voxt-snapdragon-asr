@@ -327,13 +327,21 @@ func warnLine(c *ui.Context, text string) {
 	})
 }
 
-func windowsDictationShortcut(c *ui.Context, keys string, installed bool, save func(string)) {
-	selection := i18n.T("None")
+func windowsBindingLabel(keys string) string {
 	switch keys {
 	case "CapsLock":
-		selection = "Caps Lock"
+		return "Caps Lock"
 	case "Control+Option+Space":
-		selection = "Ctrl+Alt+Space"
+		return "Ctrl+Alt+Space"
+	default:
+		return ""
+	}
+}
+
+func windowsDictationShortcut(c *ui.Context, keys string, installed bool, save func(string)) {
+	selection := windowsBindingLabel(keys)
+	if selection == "" {
+		selection = i18n.T("None")
 	}
 	settingRow(c, "windows-dictation-key", i18n.T("Dictation shortcut"), i18n.T("Press once to record and again to insert the text."), func() {
 		if ui.Select(c.Key("windows-key-picker"), &selection, []string{"Caps Lock", "Ctrl+Alt+Space"}).Label(i18n.T("Dictation shortcut")).Changed() {

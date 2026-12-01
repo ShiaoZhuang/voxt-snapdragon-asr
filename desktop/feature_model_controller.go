@@ -51,7 +51,9 @@ func (a *app) featureModelStatusKey(feature string) string {
 // the one chosen (id), else the one Automatic uses, else the recommended
 // speech model.
 func (a *app) featureModelStatus(kind local.Kind, feature, id string) featureModelStatusInput {
-	if id == "" {
+	if offlineDesktop && kind == local.ASR {
+		id = models.ASRAccurate
+	} else if id == "" {
 		if model, ok := a.featureModel(kind, feature); ok {
 			id = model.ID
 		}
