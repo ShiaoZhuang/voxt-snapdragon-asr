@@ -13,8 +13,11 @@ require (
 	github.com/hehehai/actnowkit v0.9.1
 	golang.org/x/image v0.46.0
 	golang.org/x/text v0.43.0
+	voxt/portable v0.0.0
 )
 
 require github.com/go-text/typesetting v0.3.5 // indirect
 
 replace github.com/egoist/mygo => ./third_party/mygo
+
+replace voxt/portable => ../product/portable

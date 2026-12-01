@@ -37,7 +37,9 @@ func main() {
 		if err != nil {
 			log.Fatal(err)
 		}
-		useSnapdragonProfile(filepath.Dir(exe))
+		if err := useSnapdragonProfile(filepath.Dir(exe)); err != nil {
+			log.Fatal(err)
+		}
 		mygo.Shell.SetExternalURLPolicy(allowWindowsExternalURL)
 	}
 	stopStartupWatch := traceWindowsStartup()

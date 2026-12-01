@@ -110,5 +110,5 @@ jobs:
           if ($LASTEXITCODE) { throw 'Rebuild from ZIP failed' }
           Set-Location desktop
           $env:MYGO_SQLITE_LIBRARY = "$env:APP_ROOT/app/mygo-sqlite3.dll"
-          go test -v -count=1 -run '^Test(RC2|SnapWindows|SnapdragonReadOnly|Windows|ManagedQGenie|QGenie|OfflinePrivacy|EnterpriseOriginalTarget|EnterpriseTransport|KeyParity|KeyPlacement)' . ./internal/settings ./internal/session ./internal/meeting ./internal/models ./internal/secrets ./internal/providers ./internal/codexauth ./internal/deliver ./internal/i18n ./internal/omni
+          go test -v -count=1 -run '^Test(RC2|SnapWindows|SnapdragonReadOnly|Windows|ManagedQGenie|QGenie|OfflinePrivacy|EnterpriseOriginalTarget|EnterpriseTransport|KeyParity|KeyPlacement)' . ./internal/settings ./internal/session ./internal/meeting ./internal/models ./internal/secrets ./internal/providers ./internal/codexauth ./internal/deliver ./internal/i18n ./internal/omni ./internal/datadir
           if ($LASTEXITCODE) { throw 'Windows product regression failed' }

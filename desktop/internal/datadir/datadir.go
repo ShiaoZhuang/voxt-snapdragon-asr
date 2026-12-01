@@ -95,17 +95,31 @@ func ReadLocation(def string) Location {
 // external drive not connected) is an error: the app explains and quits
 // rather than start an empty library.
 func Resolve(def string) (string, error) {
+	p, err := ProfileProtection()
+	if err != nil {
+		return "", err
+	}
+	return resolve(def, p)
+}
+
+func resolve(def string, p Protection) (string, error) {
+	if _, err := p.MoveSkip(def, def, false); err != nil {
+		return "", err
+	}
 	var rs PendingReset
 	if readJSON(filepath.Join(def, ResetFile), &rs) {
-		eraseEverything(def, rs)
+		eraseEverything(def, rs, p)
 	}
 	var mv PendingMove
 	if readJSON(filepath.Join(def, MoveFile), &mv) {
-		finishMove(context.Background(), def, mv)
+		finishMove(context.Background(), def, mv, p)
 	}
 	loc := ReadLocation(def)
 	if loc.Dir == "" {
 		return def, nil
+	}
+	if _, err := p.MoveSkip(loc.Dir, loc.Dir, false); err != nil {
+		return "", err
 	}
 	if fi, err := os.Stat(loc.Dir); err != nil || !fi.IsDir() {
 		return "", fmt.Errorf("the data folder %s (chosen in Settings → Storage) is not available: connect its drive, or remove %s to start over in %s",
@@ -151,6 +165,9 @@ func CopyTree(ctx context.Context, src, dst string, skip func(rel string) bool, 
 			}
 			return nil
 		}
+		if err := checkTargetLinks(dst, rel); err != nil {
+			return err
+		}
 		target := filepath.Join(dst, rel)
 		switch {
 		case d.IsDir():
@@ -189,8 +206,16 @@ func copyVerified(src, dst string) (int64, error) {
 	if err != nil {
 		return 0, err
 	}
-	out, err := os.OpenFile(dst, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, fi.Mode().Perm())
+	// Replace the directory entry after verification. A destination from an old
+	// profile may be hard-linked to a fixed model or another user file.
+	out, err := os.CreateTemp(filepath.Dir(dst), ".profile-copy-*")
 	if err != nil {
+		return 0, err
+	}
+	tmp := out.Name()
+	defer os.Remove(tmp)
+	if err := out.Chmod(fi.Mode().Perm()); err != nil {
+		out.Close()
 		return 0, err
 	}
 	h := sha256.New()
@@ -204,16 +229,16 @@ func copyVerified(src, dst string) (int64, error) {
 	if err != nil {
 		return n, err
 	}
-	os.Chtimes(dst, fi.ModTime(), fi.ModTime())
+	os.Chtimes(tmp, fi.ModTime(), fi.ModTime())
 	want := h.Sum(nil)
-	got, err := fileHash(dst)
+	got, err := fileHash(tmp)
 	if err != nil {
 		return n, err
 	}
 	if string(got) != string(want) {
 		return n, fmt.Errorf("%s: the copy differs from the original", dst)
 	}
-	return n, nil
+	return n, os.Rename(tmp, dst)
 }
 
 func fileHash(path string) ([]byte, error) {
@@ -247,12 +272,15 @@ func syncTree(src, dst string, skip func(rel string) bool) error {
 			}
 			return nil
 		}
+		if !d.IsDir() && !d.Type().IsRegular() {
+			return nil
+		}
+		if err := checkTargetLinks(dst, rel); err != nil {
+			return err
+		}
 		target := filepath.Join(dst, rel)
 		if d.IsDir() {
 			return os.MkdirAll(target, 0o755)
-		}
-		if !d.Type().IsRegular() {
-			return nil
 		}
 		fi, err := d.Info()
 		if err != nil {
@@ -269,11 +297,17 @@ func syncTree(src, dst string, skip func(rel string) bool) error {
 	}
 	// Files deleted since the copy.
 	var gone []string
-	filepath.WalkDir(dst, func(path string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return nil
+	err = filepath.WalkDir(dst, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
 		}
 		rel, _ := filepath.Rel(dst, path)
+		if d.IsDir() {
+			if skip(rel) {
+				return filepath.SkipDir
+			}
+			return nil
+		}
 		if skip(rel) {
 			return nil
 		}
@@ -282,8 +316,13 @@ func syncTree(src, dst string, skip func(rel string) bool) error {
 		}
 		return nil
 	})
+	if err != nil {
+		return err
+	}
 	for _, p := range gone {
-		os.Remove(p)
+		if err := os.Remove(p); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -322,68 +361,89 @@ func TreeSize(ctx context.Context, dir string, skip func(rel string) bool) (int6
 // CheckMoveTarget refuses a destination that is the folder itself, inside
 // it, or holds files already.
 func CheckMoveTarget(from, to string) error {
-	from, to = filepath.Clean(from), filepath.Clean(to)
-	if from == to {
-		return errors.New("that is the folder in use")
+	p, err := ProfileProtection()
+	if err != nil {
+		return err
 	}
-	if rel, err := filepath.Rel(from, to); err == nil && !strings.HasPrefix(rel, "..") {
-		return errors.New("the new folder cannot be inside the current one")
+	return p.CheckTarget(from, to, false)
+}
+
+// CheckTarget also accepts the previous contents of the default profile when moving home.
+func (p Protection) CheckTarget(from, to string, backHome bool) error {
+	if err := checkMoveRoots(from, to); err != nil {
+		return err
 	}
-	if ents, err := os.ReadDir(to); err == nil {
-		for _, e := range ents {
-			if !SkipData(e.Name(), false) && e.Name() != ".DS_Store" {
-				return fmt.Errorf("%s is not empty", to)
-			}
+	_, err := p.MoveSkip(from, to, false)
+	if err != nil || backHome {
+		return err
+	}
+	entries, err := os.ReadDir(to)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	for _, e := range entries {
+		if !SkipData(e.Name(), false) && e.Name() != ".DS_Store" {
+			return fmt.Errorf("%s is not empty", to)
 		}
 	}
 	return nil
 }
 
 // finishMove completes a move at the start (the database is closed).
-func finishMove(ctx context.Context, def string, mv PendingMove) {
+func finishMove(ctx context.Context, def string, mv PendingMove, p Protection) {
 	os.Remove(filepath.Join(def, MoveFile))
 	loc := ReadLocation(def)
-	fail := func(err error) {
-		log.Printf("data folder: the move to %s failed, keeping %s: %v", mv.To, mv.From, err)
-		if mv.To != def {
-			os.RemoveAll(mv.To)
-		} else {
-			RemoveExcept(def)
+	fail := func(err error, rollback bool) {
+		if rollback {
+			err = errors.Join(err, p.Remove(mv.To, samePath(mv.To, def)))
 		}
+		log.Printf("data folder: the move to %s failed, keeping %s: %v", mv.To, mv.From, err)
+
 		loc.Failed = err.Error()
 		WriteJSON(filepath.Join(def, LocationFile), loc)
 	}
-	dbOnly := func(rel string) bool { return SkipData(rel, true) }
+	dbOnly, err := p.MoveSkip(mv.From, mv.To, true)
+	if err == nil {
+		err = checkMoveRoots(mv.From, mv.To)
+	}
+	if err != nil {
+		fail(err, false)
+		return
+	} // never roll back onto a rejected source or target
 	if err := syncTree(mv.From, mv.To, dbOnly); err != nil {
-		fail(err)
+		fail(err, true)
 		return
 	}
 	for _, suffix := range []string{"", "-wal"} {
+		if err := checkTargetLinks(mv.To, sqlitestore.FileName+suffix); err != nil {
+			fail(err, true)
+			return
+		}
 		src := filepath.Join(mv.From, sqlitestore.FileName+suffix)
 		if _, err := os.Stat(src); err != nil {
 			continue
 		}
 		if _, err := copyVerified(src, filepath.Join(mv.To, sqlitestore.FileName+suffix)); err != nil {
-			fail(err)
+			fail(err, true)
 			return
 		}
 	}
 	db := filepath.Join(mv.To, sqlitestore.FileName)
 	if _, err := sqlitestore.RewritePaths(ctx, db, mv.From, mv.To); err != nil {
-		fail(fmt.Errorf("updating the library's paths: %w", err))
+		fail(fmt.Errorf("updating the library's paths: %w", err), true)
 		return
 	}
 	if _, err := sqlitestore.CheckFile(ctx, db); err != nil {
-		fail(err)
+		fail(err, true)
 		return
 	}
 	os.Remove(filepath.Join(mv.To, sqlitestore.FileName+"-wal"))
 	loc = Location{Dir: mv.To, Previous: mv.From, MovedAt: time.Now()}
-	if mv.To == def {
+	if samePath(mv.To, def) {
 		loc.Dir = ""
 	}
 	if err := WriteJSON(filepath.Join(def, LocationFile), loc); err != nil {
-		fail(err)
+		fail(err, true)
 		return
 	}
 	log.Printf("data folder: moved from %s to %s", mv.From, mv.To)
@@ -391,27 +451,17 @@ func finishMove(ctx context.Context, def string, mv PendingMove) {
 
 // RemoveExcept empties a data folder but for its location files.
 func RemoveExcept(dir string) error {
-	ents, err := os.ReadDir(dir)
+	p, err := ProfileProtection()
 	if err != nil {
 		return err
 	}
-	var first error
-	for _, e := range ents {
-		switch e.Name() {
-		case LocationFile, MoveFile, ResetFile:
-			continue
-		}
-		if err := os.RemoveAll(filepath.Join(dir, e.Name())); err != nil && first == nil {
-			first = err
-		}
-	}
-	return first
+	return p.Remove(dir, true)
 }
 
 // eraseEverything deletes the data (wherever it is), and the folders rs
 // names (caches, logs), at the start. What cannot be deleted stays and
 // the log names it.
-func eraseEverything(def string, rs PendingReset) {
+func eraseEverything(def string, rs PendingReset, p Protection) {
 	var left []string
 	removed := func(err error) {
 		if err != nil {
@@ -420,17 +470,17 @@ func eraseEverything(def string, rs PendingReset) {
 	}
 	loc := ReadLocation(def)
 	if loc.Dir != "" {
-		removed(os.RemoveAll(loc.Dir))
+		removed(p.Remove(loc.Dir, false))
 	}
 	if loc.Previous != "" && loc.Previous != def {
-		removed(os.RemoveAll(loc.Previous))
+		removed(p.Remove(loc.Previous, false))
 	}
 	for _, d := range rs.Also {
 		if d != "" && d != "/" {
-			removed(os.RemoveAll(d))
+			removed(p.Remove(d, false))
 		}
 	}
-	removed(RemoveExcept(def))
+	removed(p.Remove(def, true))
 	os.Remove(filepath.Join(def, LocationFile))
 	os.Remove(filepath.Join(def, ResetFile))
 	if len(left) > 0 {

@@ -14,6 +14,9 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
+
+	"voxt/portable/paths"
 )
 
 //go:embed downloads.json
@@ -172,46 +175,6 @@ func copyFrom(r io.Reader, dest string, a asset) error {
 	return os.Rename(f.Name(), dest)
 }
 
-func imports() []string {
-	var roots []string
-	if dir := os.Getenv("VOXT_PORTABLE_IMPORT"); dir != "" {
-		roots = append(roots, dir)
-	}
-	if local := os.Getenv("LOCALAPPDATA"); local != "" {
-		enterprise, _ := filepath.Glob(filepath.Join(local, "VoxtEnterprise", "versions", "rc*-*"))
-		roots = append(roots, enterprise...)
-		roots = append(roots, filepath.Join(local, "GenieX CLI", "llama_cpp"))
-	}
-	if home, err := os.UserHomeDir(); err == nil {
-		repo := filepath.Join(home, "Documents", "voxt-snapdragon-asr")
-		roots = append(roots, filepath.Join(repo, "dist", "voxt-snapdragon-veri-1"), filepath.Join(repo, ".local", "voxt-user-test", "voxt-snapdragon-user-test-1-5"))
-	}
-	return roots
-}
-
-func reuse(dest string, a asset, roots []string) (bool, error) {
-	if matches(dest, a) {
-		return true, nil
-	}
-	for _, root := range roots {
-		for _, name := range []string{a.Path, filepath.Base(a.Path), filepath.Join("ops", filepath.Base(a.Path))} {
-			src := filepath.Join(root, name)
-			if !matches(src, a) {
-				continue
-			}
-			fmt.Println("Reusing", src)
-			f, err := os.Open(src)
-			if err != nil {
-				return false, err
-			}
-			err = copyFrom(f, dest, a)
-			f.Close()
-			return err == nil, err
-		}
-	}
-	return false, nil
-}
-
 func extractDSP(archive, dir string, needed []asset) error {
 	z, err := zip.OpenReader(archive)
 	if err != nil {
@@ -238,10 +201,22 @@ type stamp struct {
 	Digest      string
 }
 
-func snapshot(dir string, assets []asset) map[string]stamp {
+// Model assets live outside the ZIP; the signed runtime stays with its backend.
+type folders struct {
+	app, models string
+}
+
+func (f folders) assetPath(rel string) string {
+	if name, ok := strings.CutPrefix(rel, "models/"); ok {
+		return filepath.Join(f.models, filepath.FromSlash(name))
+	}
+	return filepath.Join(f.app, filepath.FromSlash(rel))
+}
+
+func snapshot(f folders, assets []asset) map[string]stamp {
 	stamps := map[string]stamp{}
 	for _, a := range assets {
-		s, err := os.Stat(filepath.Join(dir, a.Path))
+		s, err := os.Stat(f.assetPath(a.Path))
 		if err != nil || !s.Mode().IsRegular() || s.Size() != a.Size {
 			return nil
 		}
@@ -250,7 +225,16 @@ func snapshot(dir string, assets []asset) map[string]stamp {
 	return stamps
 }
 
-func prepare(dir string, plan downloads, roots []string, allowDownload func() bool) error {
+func prepare(f folders, plan downloads, allowDownload func() bool) error {
+	if err := os.MkdirAll(f.models, 0755); err != nil {
+		return err
+	}
+	modelLock, err := lockFolder(filepath.Join(f.models, ".prepare.lock"))
+	if err != nil {
+		return fmt.Errorf("cannot lock model folder %s: %w", f.models, err)
+	}
+	defer modelLock.Close()
+	dir := f.app
 	lock, err := lockFolder(filepath.Join(dir, ".prepare.lock"))
 	if err != nil {
 		return fmt.Errorf("cannot prepare this folder (another copy may be preparing it): %w", err)
@@ -258,7 +242,7 @@ func prepare(dir string, plan downloads, roots []string, allowDownload func() bo
 	defer lock.Close()
 	all := append(append([]asset{}, plan.Models...), plan.DSP...)
 	stampPath := filepath.Join(dir, ".prepared.json")
-	current := snapshot(dir, all)
+	current := snapshot(f, all)
 	if raw, err := os.ReadFile(stampPath); err == nil && current != nil {
 		var saved map[string]stamp
 		if json.Unmarshal(raw, &saved) == nil && maps.Equal(current, saved) {
@@ -267,15 +251,11 @@ func prepare(dir string, plan downloads, roots []string, allowDownload func() bo
 	}
 	var missing []asset
 	for _, a := range all {
-		dest := filepath.Join(dir, a.Path)
+		dest := f.assetPath(a.Path)
 		if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
 			return err
 		}
-		ok, err := reuse(dest, a, roots)
-		if err != nil {
-			return err
-		}
-		if ok {
+		if matches(dest, a) {
 			continue
 		}
 		missing = append(missing, a)
@@ -285,7 +265,7 @@ func prepare(dir string, plan downloads, roots []string, allowDownload func() bo
 	}
 	var needed []asset
 	for _, a := range missing {
-		dest := filepath.Join(dir, a.Path)
+		dest := f.assetPath(a.Path)
 		if a.URL != "" {
 			if err := fetch(dest, a); err != nil {
 				if len(a.Parts) == 0 {
@@ -312,7 +292,7 @@ func prepare(dir string, plan downloads, roots []string, allowDownload func() bo
 			return err
 		}
 	}
-	stamps := snapshot(dir, all)
+	stamps := snapshot(f, all)
 	if stamps == nil {
 		return errors.New("missing portable assets after preparation")
 	}
@@ -344,7 +324,12 @@ func run() error {
 			return fmt.Errorf("unknown option %s", arg)
 		}
 	}
-	if err := prepare(dir, plan, imports(), allowDownload); err != nil {
+	modelDir, err := paths.Models()
+	if err != nil {
+		return fmt.Errorf("model directory: %w", err)
+	}
+	fmt.Println("Model folder:", modelDir)
+	if err := prepare(folders{app: dir, models: modelDir}, plan, allowDownload); err != nil {
 		return err
 	}
 	if prepareOnly {

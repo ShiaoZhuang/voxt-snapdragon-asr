@@ -4,7 +4,7 @@ Snap-Voxt 是为骁龙 Windows on Arm 笔记本适配的离线语音转文本应
 
 ## 使用
 
-下载 Windows ARM64 ZIP，全部解压，双击最外层的 **Snap-Voxt.exe** 进入完整主页。首次使用请预留约 4 GB。启动器优先复用本地资源，缺文件时会询问是否下载。升级前退出旧程序，可解压到原目录复用模型。[下载发行版](https://github.com/ShiaoZhuang/voxt-snapdragon-asr/releases/latest)
+下载 Windows ARM64 ZIP，全部解压，双击最外层的 **Snap-Voxt.exe** 进入完整主页。首次使用请预留约 4 GB。模型固定在 `%APPDATA%\Snap-Voxt\models`，可从「设置 → 存储 → 模型文件夹」打开。缺文件时启动器会询问是否下载。升级前退出旧程序。[下载发行版](https://github.com/ShiaoZhuang/voxt-snapdragon-asr/releases/latest)
 
 点按 **Caps Lock** 开始听写，再按一次结束。在记事本等可识别的文本框中可直接输入，其他窗口可从结果卡复制。默认关闭转录历史和录音留存。手工词典保存在本机。企业可预设 QGenie，让用户主动调用公司 API 对文字进行改写或生成会议纪要。[Windows 功能与数据说明](product/WINDOWS.md)
 

@@ -12,6 +12,7 @@ package main
 import (
 	"cmp"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"slices"
@@ -81,8 +82,9 @@ type storageCat struct {
 
 // Test seams: relaunching the app, choosing a folder.
 var (
-	appRelaunch = func() { mygo.App.Relaunch() }
-	chooseDir   = func(a *app, title, button string, then func(string)) {
+	openStoragePath = mygo.Shell.OpenPath
+	appRelaunch     = func() { mygo.App.Relaunch() }
+	chooseDir       = func(a *app, title, button string, then func(string)) {
 		go func() {
 			dirs, err := mygo.Dialog.Open(mygo.OpenDialogOptions{Parent: a.win, Title: title,
 				Directory: true, CreateDirectories: true, ButtonLabel: button})
@@ -123,11 +125,13 @@ func (a *app) loadStorage() {
 		if u, err := m.Usage(); err == nil {
 			r.modelsMine, r.modelsShared = u.Mine, u.Shared
 		}
-		all, _ := fammodels.ReadAllClaims(fam)
-		for id, cs := range all {
-			// An empty root is the family's default library.
-			if id != bundleID && fammodels.SameHub(cmp.Or(cs.Root, fammodels.DefaultHubIn(fam)), r.models) {
-				r.shared = true
+		if !offlineDesktop {
+			all, _ := fammodels.ReadAllClaims(fam)
+			for id, cs := range all {
+				// An empty root is the family's default library.
+				if id != bundleID && fammodels.SameHub(cmp.Or(cs.Root, fammodels.DefaultHubIn(fam)), r.models) {
+					r.shared = true
+				}
 			}
 		}
 		rec, _ := datadir.TreeSize(ctx, audio, nil)
@@ -193,18 +197,31 @@ func outside(data string, dirs ...string) func(rel string) bool {
 func (a *app) startMove(dir string) {
 	from := a.dataDir()
 	to := dir
-	if filepath.Base(dir) != "VoxtNew" {
+	if filepath.Clean(dir) != filepath.Clean(a.home()) && filepath.Base(dir) != "VoxtNew" {
 		if ents, err := os.ReadDir(dir); err != nil || len(ents) > 0 {
 			to = filepath.Join(dir, "VoxtNew")
 		}
 	}
-	if filepath.Clean(to) == filepath.Clean(a.home()) && from != a.home() {
-		// Back to the default folder: it keeps location.json.
-	} else if err := datadir.CheckMoveTarget(from, to); err != nil {
+	p, err := datadir.ProfileProtection()
+	if err != nil {
 		a.toast(i18n.T("Cannot move there: %v", err))
 		return
 	}
-	need, _ := datadir.TreeSize(context.Background(), from, nil)
+	backHome := filepath.Clean(to) == filepath.Clean(a.home())
+	if err := p.CheckTarget(from, to, backHome); err != nil {
+		a.toast(i18n.T("Cannot move there: %v", err))
+		return
+	}
+	sizeSkip, err := p.MoveSkip(from, to, false)
+	if err != nil {
+		a.toast(i18n.T("Cannot move there: %v", err))
+		return
+	}
+	need, err := datadir.TreeSize(context.Background(), from, sizeSkip)
+	if err != nil {
+		a.toast(i18n.T("Cannot move there: %v", err))
+		return
+	}
 	if free := diskFree(filepath.Dir(to)); free > 0 && free < need+need/20+(256<<20) {
 		a.toast(i18n.T("Not enough space there: %s needed, %s free.", uitext.HumanBytes(need), uitext.HumanBytes(free)))
 		return
@@ -214,7 +231,7 @@ func (a *app) startMove(dir string) {
 	a.moving, a.moveTo, a.moveErr, a.moveDone, a.moveTotal, a.moveCancel = true, to, "", 0, need, cancel
 	home := a.home()
 	a.async(func() {
-		skip := func(rel string) bool { return datadir.SkipData(rel, true) }
+		skip := func(rel string) bool { return sizeSkip(rel) || datadir.SkipData(rel, true) }
 		err := datadir.CopyTree(ctx, from, to, skip, func(done, total int64) {
 			a.post(func() { a.moveDone, a.moveTotal = done, total })
 		})
@@ -225,11 +242,7 @@ func (a *app) startMove(dir string) {
 			a.moveCancel = nil
 			if err != nil {
 				a.moving = false
-				if existed != nil && to != home { // created by the move: roll back
-					os.RemoveAll(to)
-				} else {
-					datadir.RemoveExcept(to)
-				}
+				err = errors.Join(err, p.Remove(to, existed == nil || backHome))
 				if ctx.Err() == nil {
 					a.moveErr = i18n.T("The data was not moved: %v", err)
 				}
@@ -247,14 +260,12 @@ func (a *app) removePrevious() {
 		return
 	}
 	a.async(func() {
-		var err error
-		if filepath.Clean(loc.Previous) == filepath.Clean(home) {
-			err = datadir.RemoveExcept(home)
-		} else {
-			err = os.RemoveAll(loc.Previous)
-		}
-		loc.Previous = ""
+		p, err := datadir.ProfileProtection()
 		if err == nil {
+			err = p.Remove(loc.Previous, filepath.Clean(loc.Previous) == filepath.Clean(home))
+		}
+		if err == nil {
+			loc.Previous = ""
 			err = datadir.WriteJSON(filepath.Join(home, datadir.LocationFile), loc)
 		}
 		a.post(func() {
@@ -304,12 +315,12 @@ func (a *app) resetSettings() {
 
 func (a *app) storageSettingsModel() settingsStorageViewState {
 	canChangeModels, modelBackup := false, false
-	if a.fam != nil {
+	if !offlineDesktop && a.fam != nil {
 		canChangeModels, modelBackup = !a.fam.ReadOnly(), a.fam.Backup()
 	}
 	return buildSettingsStorageViewState(i18n.CurrentTranslator(), settingsStorageStateInput{
 		HomeDir: a.homeDir, DataDirectory: a.dataDir(), RecordingsDirectory: a.prefs.History.AudioDir,
-		PreviousDirectory: a.stLoc.Previous, FailedMove: a.stLoc.Failed, CanOpen: a.win != nil,
+		PreviousDirectory: a.stLoc.Previous, FailedMove: a.stLoc.Failed, CanOpen: offlineDesktop || a.win != nil,
 		Report: a.stReport, MoveError: a.moveErr, Moving: a.moving,
 		MoveDone: a.moveDone, MoveTotal: a.moveTotal, MoveTo: a.moveTo, CanCancelMove: a.moveCancel != nil,
 		ResetAsk: a.resetAsk, ResetText: a.resetText, Erasing: a.erasing,
@@ -320,8 +331,17 @@ func (a *app) storageSettingsModel() settingsStorageViewState {
 }
 
 func (a *app) openStorageFolder(directory string) {
-	if a.win != nil {
-		mygo.Shell.OpenPath(directory)
+	if directory == "" || (!offlineDesktop && a.win == nil) {
+		return
+	}
+	if offlineDesktop && directory == a.models.Hub() {
+		if err := os.MkdirAll(directory, 0700); err != nil {
+			a.toast(i18n.T("Could not open the folder: %v", err))
+			return
+		}
+	}
+	if err := openStoragePath(directory); err != nil {
+		a.toast(i18n.T("Could not open the folder: %v", err))
 	}
 }
 

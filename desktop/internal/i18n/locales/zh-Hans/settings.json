@@ -1,4 +1,6 @@
 {
+  "Open model folder": "打开模型文件夹",
+  "Could not open the folder: %v": "无法打开文件夹：%v",
   "Meetings record this PC’s microphone. Choose Save or Discard when you finish.": "会议录制使用本机麦克风，结束时请选择保存或丢弃。",
   "After recording a meeting, choose Save to keep its audio and transcript or Discard to remove them.": "会议录制结束后，可选择保存会议音频和转写，或将其丢弃。",
   "Dictation audio is discarded after recognition, including failed and cancelled recordings.": "识别后会丢弃听写音频，失败或取消的录音也不会保留。",

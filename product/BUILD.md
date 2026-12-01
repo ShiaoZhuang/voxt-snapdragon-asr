@@ -6,7 +6,7 @@ GitHub 的 `main` 和发行 ZIP 内的 `src/` 使用同一个 Voxt 桌面入口�
 
 全部解压。桌面首页在 `src/desktop/home_page.go`，应用入口在 `src/desktop/main.go`。录音与快捷键助手在 `src/native/windows-helper`，ASR 服务在 `src/native/main.cpp`，应用过项目补丁的推理引擎在 `src/llama.cpp`。
 
-退出运行中的 Snap-Voxt，在 **src** 中运行以下命令。构建脚本读取同包的运行库，把新程序写回当前应用目录。已有模型继续使用。
+退出运行中的 Snap-Voxt，在 **src** 中运行以下命令。构建脚本读取同包的运行库，把新程序写回当前应用目录。本地构建和发行版共用当前 Windows 用户的 `%APPDATA%\Snap-Voxt\models`。
 
 ```powershell
 python product/build.py --out ..

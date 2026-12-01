@@ -23,28 +23,38 @@ func writeFile(t *testing.T, dir, name, content string) string {
 	}
 	return path
 }
-func TestPrepareImportThenOfflineAndRepair(t *testing.T) {
-	dir, prev := t.TempDir(), t.TempDir()
+func TestPrepareUsesOnlyTheCanonicalModelDirectory(t *testing.T) {
+	app, modelsDir, other := t.TempDir(), t.TempDir(), t.TempDir()
+	f := folders{app, modelsDir}
+	t.Setenv("VOXT_PORTABLE_IMPORT", other)
+	t.Setenv("VOXT_SNAPDRAGON_MODELS", other)
 	model := testAsset("models/target.gguf", "target")
-	model.URL = "https://unused.invalid"
 	dsp := testAsset("backend/example.so", "dsp")
 	plan := downloads{Models: []asset{model}, DSP: []asset{dsp}}
-	writeFile(t, prev, model.Path, "target")
-	writeFile(t, prev, "ops/example.so", "dsp")
-	if err := prepare(dir, plan, []string{prev}, rejectDownload(t)); err != nil {
+	writeFile(t, other, model.Path, "target")
+	writeFile(t, app, model.Path, "target")
+	writeFile(t, app, dsp.Path, "dsp")
+	if err := prepare(f, plan, func() bool { return false }); err == nil {
+		t.Fatal("used a legacy model")
+	}
+	writeFile(t, modelsDir, "target.gguf", "target")
+	if err := prepare(f, plan, rejectDownload(t)); err != nil {
 		t.Fatal(err)
 	}
-	if err := prepare(dir, plan, nil, rejectDownload(t)); err != nil {
+	otherVersion := t.TempDir()
+	writeFile(t, otherVersion, dsp.Path, "dsp")
+	if err := prepare(folders{otherVersion, modelsDir}, plan, rejectDownload(t)); err != nil {
 		t.Fatal(err)
 	}
-	writeFile(t, dir, model.Path, "changed value")
-	if err := prepare(dir, plan, []string{prev}, rejectDownload(t)); err != nil {
-		t.Fatal(err)
+	writeFile(t, modelsDir, "target.gguf", "corrupt")
+	if err := prepare(f, plan, func() bool { return false }); err == nil {
+		t.Fatal("invalid canonical copy accepted")
 	}
-	if !matches(filepath.Join(dir, model.Path), model) {
-		t.Fatal("model was not repaired")
+	if !matches(filepath.Join(app, model.Path), model) {
+		t.Fatal("legacy model was modified")
 	}
 }
+
 func TestReusePartialFromPrimaryForMirror(t *testing.T) {
 	dir := t.TempDir()
 	target := testAsset("target.gguf", "AAABBB")
@@ -102,11 +112,12 @@ func TestPreparationWaitsForConsent(t *testing.T) {
 	a := testAsset("models/target.gguf", "audio")
 	a.URL = "https://invalid.example"
 	calls := 0
-	err := prepare(dir, downloads{Models: []asset{a}}, nil, func() bool { calls++; return false })
+	modelsDir := t.TempDir()
+	err := prepare(folders{dir, modelsDir}, downloads{Models: []asset{a}}, func() bool { calls++; return false })
 	if err == nil || calls != 1 {
 		t.Fatalf("err=%v requests for consent=%d", err, calls)
 	}
-	if _, err := os.Stat(filepath.Join(dir, a.Path+".part")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(modelsDir, "target.gguf.part")); !os.IsNotExist(err) {
 		t.Fatal("download started without consent")
 	}
 }

@@ -6,7 +6,6 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"github.com/sgl-project/sglang-omni/Voxt/internal/i18n"
-	"runtime"
 )
 
 type settingsStorageLocalUI struct {
@@ -19,7 +18,14 @@ func storageSettings(c *ui.Context, state settingsStorageViewState, actions sett
 	t := c.Theme()
 	muted := func(s string) { ui.Text(c, s).FontSize(px(t, fsCaption)).TextColor(t.TextMuted) }
 	open := func(key, dir string) {
-		if dir != "" && state.CanOpen && ui.Button(c.Key(key), i18n.T("Open")).Clicked() {
+		if dir == "" || !state.CanOpen {
+			return
+		}
+		button := ui.Button(c.Key(key), i18n.T("Open"))
+		if key == "st-open-models" {
+			button.Label(i18n.T("Open model folder"))
+		}
+		if button.Clicked() {
 			actions.openStorageFolder(dir)
 		}
 	}
@@ -57,9 +63,7 @@ func storageSettings(c *ui.Context, state settingsStorageViewState, actions sett
 		ui.Text(c, state.MoveError).FontSize(px(t, fsCaption)).TextColor(t.Danger)
 	}
 
-	if runtime.GOOS != "windows" {
-		modelFolderRows(c, state, actions, open)
-	}
+	modelFolderRows(c, state, actions, open)
 
 	sectionTitle(c, i18n.T("What takes up space"))
 	if state.Report == nil {

@@ -10,7 +10,9 @@ import (
 	"slices"
 	"strings"
 	"testing"
+
 	"time"
+	"voxt/portable/paths"
 
 	"github.com/sgl-project/sglang-omni/Voxt/internal/helper/proto"
 	"github.com/sgl-project/sglang-omni/Voxt/internal/local"
@@ -324,7 +326,14 @@ func TestWarmSpeech(t *testing.T) {
 // An existing desktop profile need not opt into LiveResult to get text while
 // speaking. Exercise the model library, helper, session, pill and insertion.
 func TestPackagedStreamingOverlay(t *testing.T) {
-	files := t.TempDir()
+	t.Setenv("APPDATA", t.TempDir())
+	files, err := paths.Models()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(files, 0700); err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range []string{"target.gguf", "mmproj.gguf", "draft-4.gguf"} {
 		if err := os.WriteFile(filepath.Join(files, name), []byte("model"), 0600); err != nil {
 			t.Fatal(err)

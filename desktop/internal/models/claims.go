@@ -339,7 +339,8 @@ func (m *Manager) Survey(ids ...string) []Found {
 // and shared with other ActNow apps (blobs counted once).
 func (m *Manager) Usage() (fammodels.Usage, error) {
 	if m.packageOnly {
-		return fammodels.Usage{}, nil
+		bytes, err := packagedBytes(m.packageDir)
+		return fammodels.Usage{Mine: bytes}, err
 	}
 	return m.store.Usage()
 }

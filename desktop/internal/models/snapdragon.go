@@ -5,6 +5,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"voxt/portable/paths"
 )
 
 var errPackageManaged = errors.New("the local speech model is managed by the Snap-Voxt launcher")
@@ -16,8 +18,24 @@ var snapdragonCatalog = []Model{
 	{ID: ASRAccurateDraft, Name: "DFlash (Q4_0)", Kind: Draft, Quant: "Q4_0", Runtime: Omni, Bytes: 235695328},
 }
 
+func packagedProfile() bool {
+	return runtime.GOOS == "windows" || os.Getenv("VOXT_SNAPDRAGON_MODELS") != ""
+}
+
+func packageLocation() (string, bool) {
+	if !packagedProfile() {
+		return "", false
+	}
+	// main reports a missing application data directory at startup. A manager
+	// opened independently still stays package-only with no usable directory.
+	dir, _ := paths.Models()
+	return dir, true
+}
+
+var packagedFiles = [...]string{"target.gguf", "mmproj.gguf", "draft-4.gguf"}
+
 func productCatalog() []Model {
-	if runtime.GOOS == "windows" || os.Getenv("VOXT_SNAPDRAGON_MODELS") != "" {
+	if packagedProfile() {
 		return snapdragonCatalog
 	}
 	return catalog
@@ -27,7 +45,7 @@ func completePackage(dir string) bool {
 	if !filepath.IsAbs(dir) {
 		return false
 	}
-	for _, name := range []string{"target.gguf", "mmproj.gguf", "draft-4.gguf"} {
+	for _, name := range packagedFiles {
 		info, err := os.Stat(filepath.Join(dir, name))
 		if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 			return false
@@ -38,4 +56,25 @@ func completePackage(dir string) bool {
 
 func (m *Manager) Packaged(id string) bool {
 	return m.packageOnly && (id == ASRAccurate || id == ASRAccurateDraft)
+}
+
+// packagedBytes measures files already on disk, including an incomplete bundle.
+func packagedBytes(dir string) (int64, error) {
+	if !filepath.IsAbs(dir) {
+		return 0, nil
+	}
+	var bytes int64
+	for _, name := range packagedFiles {
+		info, err := os.Stat(filepath.Join(dir, name))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return 0, err
+		}
+		if info.Mode().IsRegular() {
+			bytes += info.Size()
+		}
+	}
+	return bytes, nil
 }

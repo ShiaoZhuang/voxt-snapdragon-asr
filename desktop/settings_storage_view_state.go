@@ -94,6 +94,9 @@ func buildSettingsStorageViewState(translator *i18n.Translator, input settingsSt
 		CanChangeModelFolder: input.CanChangeModelFolder, ShowModelBackup: input.CanChangeModelFolder,
 		ModelBackup: input.ModelBackup, ModelMoving: input.ModelMoving, CanCancelModelMove: input.CanCancelModelMove,
 	}
+	if offlineDesktop {
+		state.ModelPath = input.ModelDirectory
+	}
 	if input.RecordingsDirectory != "" {
 		state.RecordingsPath = uitext.ShortPathAt(input.RecordingsDirectory, input.HomeDir)
 	}

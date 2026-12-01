@@ -9,8 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"os"
-	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -115,8 +113,8 @@ func Open(opt Options) *Manager {
 	if opt.Store == nil {
 		panic("models: Open without a Store")
 	}
-	dir := os.Getenv("VOXT_SNAPDRAGON_MODELS")
-	m := &Manager{store: opt.Store, opt: opt, catalog: opt.Catalog, packageOnly: dir != "" || runtime.GOOS == "windows", packageDir: dir,
+	dir, packaged := packageLocation()
+	m := &Manager{store: opt.Store, opt: opt, catalog: opt.Catalog, packageOnly: packaged, packageDir: dir,
 		status: map[string]Status{}, jobs: map[string]*job{}, busy: map[string]*job{}}
 	if m.packageOnly {
 		m.catalog = snapdragonCatalog
@@ -147,8 +145,13 @@ func (m *Manager) SetNetwork(n Network) {
 	m.mu.Unlock()
 }
 
-// Hub is the family's model library VoxtNew uses ($HUB).
-func (m *Manager) Hub() string { return m.store.Hub }
+// Hub is the configured model directory, including when its weights are missing.
+func (m *Manager) Hub() string {
+	if m.packageOnly {
+		return m.packageDir
+	}
+	return m.store.Hub
+}
 
 // Store is the family's view of it.
 func (m *Manager) Store() *fammodels.Store { return m.store }

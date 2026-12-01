@@ -49,6 +49,9 @@ func modelsTarget(dir string) string {
 // use it, as moving the data folder does. The old folder stays as it was:
 // another app, or an older version, may still read it.
 func (a *app) startModelMove(dir string) {
+	if offlineDesktop {
+		return
+	}
 	from, to := a.models.Hub(), modelsTarget(dir)
 	if fammodels.SameHub(from, to) {
 		a.toast(i18n.T("The models are already there"))
@@ -115,6 +118,9 @@ func (a *app) askErase() {
 // download (what erasing removes from the library).
 func (a *app) claimedModels() []string {
 	var ids []string
+	if offlineDesktop {
+		return nil
+	}
 	for _, m := range a.models.Catalog() {
 		st := a.modelStatus[m.ID]
 		if st.Mine || (!st.OnDisk && st.Done > 0 && st.Elsewhere == "") {
@@ -137,7 +143,16 @@ func (a *app) eraseAll() {
 	a.resetAsk, a.erasing = "", true
 	h := a.lib.store.History()
 	a.async(func() {
-		if h.AudioDir() != h.DefaultAudioDir() {
+		p, err := datadir.ProfileProtection()
+		recordingsProtected := false
+		if err == nil {
+			recordingsProtected, err = p.Contains(h.AudioDir())
+		}
+		if err != nil {
+			a.post(func() { a.erasing = false; a.toast(i18n.T("Could not erase: %v", err)) })
+			return
+		}
+		if h.AudioDir() != h.DefaultAudioDir() && !recordingsProtected {
 			// Recordings outside the data folder (history_settings.go):
 			// the start's erase does not reach them. One that stays
 			// stops the erase, before anything else is gone.
@@ -150,8 +165,10 @@ func (a *app) eraseAll() {
 				return
 			}
 		}
-		eraseFamily(fam, del, ids)
-		err := datadir.WriteJSON(filepath.Join(home, datadir.ResetFile), datadir.PendingReset{Everything: true, Also: []string{logs}})
+		if !offlineDesktop {
+			eraseFamily(fam, del, ids)
+		}
+		err = datadir.WriteJSON(filepath.Join(home, datadir.ResetFile), datadir.PendingReset{Everything: true, Also: []string{logs}})
 		a.post(func() {
 			a.erasing = false
 			if err != nil {
