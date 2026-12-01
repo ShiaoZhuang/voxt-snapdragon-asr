@@ -140,6 +140,9 @@ func NewLLM(p settings.Provider, key string, client *http.Client) (*llm.OpenAI, 
 	if err != nil {
 		return nil, err
 	}
+	if settings.ManagedTextServices && strings.TrimSpace(key) == "" {
+		return nil, errors.New("QGenie requires a saved or supplied API key")
+	}
 	return llm.NewOpenAI(pr, key, client), nil
 }
 
