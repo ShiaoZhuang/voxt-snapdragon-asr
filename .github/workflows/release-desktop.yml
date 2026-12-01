@@ -1,0 +1,65 @@
+name: Verify released Snap-Voxt desktop
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag to check
+        required: true
+permissions:
+  contents: read
+jobs:
+  desktop:
+    runs-on: windows-11-arm
+    timeout-minutes: 20
+    env:
+      TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    steps:
+      - name: Download and verify the published ZIP
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $release = Invoke-RestMethod "https://api.github.com/repos/$env:GITHUB_REPOSITORY/releases/tags/$env:TAG"
+          $asset = $release.assets | Where-Object name -eq "Snap-Voxt-$($env:TAG.TrimStart('v'))-windows-arm64.zip"
+          if (!$asset) { throw 'Release ZIP missing' }
+          curl.exe -fsSL --ssl-revoke-best-effort --max-time 300 -o release.zip $asset.browser_download_url
+          if ($LASTEXITCODE -or ('sha256:' + (Get-FileHash release.zip).Hash.ToLowerInvariant()) -ne $asset.digest) { throw 'Release ZIP download or hash failed' }
+          $root = Join-Path $env:RUNNER_TEMP 'Snap'
+          tar.exe -xf release.zip -C (New-Item -ItemType Directory $root).FullName
+          if ($LASTEXITCODE) { throw 'Extraction failed' }
+          "APP_ROOT=$root" >> $env:GITHUB_ENV
+      - name: Open the full Windows desktop and verify its global shortcut
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:VOXT_WINDOWS_STARTUP_LOG = "$env:APP_ROOT/startup.log"
+          $env:VOXT_WINDOWS_HOTKEY_STATUS = "$env:APP_ROOT/keys.json"
+          $app = Start-Process "$env:APP_ROOT/app/Snap-Voxt.exe" -WorkingDirectory "$env:APP_ROOT/app" -PassThru
+          try {
+            for ($i=0; $i -lt 90; $i++) {
+              $app.Refresh()
+              if ($app.HasExited) { throw "Desktop exited with $($app.ExitCode)" }
+              if ($app.MainWindowHandle -and $app.Responding -and $app.MainWindowTitle -eq 'Snap-Voxt' -and (Test-Path $env:VOXT_WINDOWS_HOTKEY_STATUS)) {
+                $keys = Get-Content $env:VOXT_WINDOWS_HOTKEY_STATUS -Raw | ConvertFrom-Json
+                if ($keys.installed -and $keys.binding -eq 'Caps Lock' -and ($app.Modules.ModuleName -contains 'mygo-sqlite3.dll')) {
+                  Write-Host 'Snap-Voxt main window is responding, SQLite loaded, Caps Lock registered.'
+                  return
+                }
+              }
+              Start-Sleep 1
+            }
+            throw "Incomplete startup, window: $($app.MainWindowTitle)"
+          } finally {
+            if (Test-Path $env:VOXT_WINDOWS_STARTUP_LOG) { Get-Content $env:VOXT_WINDOWS_STARTUP_LOG }
+            if (!$app.HasExited) { taskkill /PID $app.Id /T /F }
+          }
+      - name: Rebuild with symbols from extracted sources
+        shell: pwsh
+        run: |
+          Set-Location "$env:APP_ROOT/src"
+          python product/build.py --out .. --debug
+          if ($LASTEXITCODE) { throw 'Rebuild from ZIP failed' }
+          Set-Location desktop
+          go test -count=1 -run '^TestWindowsCredentialRoundTrip$' ./internal/secrets
+          if ($LASTEXITCODE) { throw 'Credential Manager round trip failed' }

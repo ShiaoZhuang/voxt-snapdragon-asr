@@ -176,7 +176,7 @@ $patchText = [IO.File]::ReadAllText($patchSource).Replace("`r`n", "`n")
 $patchId = (Get-FileHash -LiteralPath $patch -Algorithm SHA256).Hash.Substring(0,12).ToLowerInvariant()
 $python = (Get-Command python -CommandType Application | Select-Object -First 1).Source
 $clangVersion = (Invoke-BuildTool clang @('--version') | Select-Object -First 1)
-$sourceCommit = Invoke-BuildTool git @('-C', $root, 'rev-parse', 'HEAD')
+$sourceCommit = if (Test-Path -LiteralPath (Join-Path $root 'source-files.json')) { 'release-source' } else { Invoke-BuildTool git @('-C', $root, 'rev-parse', 'HEAD') }
 $llamaRevision = $lock.llama_cpp.commit
 $llamaRepo = $lock.llama_cpp.repo
 $revisionId = $llamaRevision.Substring(0,12)
@@ -187,7 +187,10 @@ if ($cached -and (Invoke-BuildTool git @('-C', $cached.FullName, 'rev-parse', 'H
     $llamaRepo = $cached.FullName
     Write-Host "Reusing cached llama.cpp source at $llamaRepo"
 }
-$llama = Get-PinnedSource "llama-$patchId" $llamaRepo $llamaRevision $patch
+$llama = Join-Path $root 'llama.cpp'
+if (!(Test-Path -LiteralPath (Join-Path $llama 'CMakeLists.txt'))) {
+    $llama = Get-PinnedSource "llama-$patchId" $llamaRepo $llamaRevision $patch
+}
 Write-Host "[voxt] llama.cpp source ready (patch $patchId)."
 $headers = Get-PinnedSource 'OpenCL-Headers' $lock.opencl.headers.repo $lock.opencl.headers.commit
 $icd = Get-PinnedSource 'OpenCL-ICD-Loader' $lock.opencl.loader.repo $lock.opencl.loader.commit

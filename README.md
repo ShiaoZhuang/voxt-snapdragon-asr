@@ -1,16 +1,15 @@
 # Snap-Voxt
 
-Snap-Voxt 是专为骁龙 Windows on Arm 笔记本设计的离线语音转文本应用，已在搭载 Snapdragon X Elite 的 Windows 11 ARM64 笔记本上测试。它支持日常听写、访谈和会议发言转录。模型与运行库就绪后，识别可完全断网运行，录音和转录文本留在本机，适合需要本地处理敏感内容的企业场景。
+Snap-Voxt 为骁龙 Windows on Arm 笔记本提供本地语音转文本，测试平台为 Snapdragon X Elite、Windows 11 ARM64。模型准备好后，日常听写和麦克风语音转录可完全断网运行，适合需要本地处理敏感录音的个人和企业。
 
 ## 使用
 
-在装有原厂 NPU 驱动的骁龙本上，将便携 ZIP 全部解压，运行 **Snap-Voxt.exe**。首次启动会复用已有模型并下载缺项，建议预留 4 GB 空间。将光标放在输入框，点按 **Caps Lock** 开始听写，再按一次结束并输入文字。[下载 Windows ARM64 版](https://github.com/ShiaoZhuang/voxt-snapdragon-asr/releases/download/v1.5.1/Snap-Voxt-1.5.1-windows-arm64.zip)
+下载 ZIP 并全部解压，运行 **Snap-Voxt.exe**。首次使用需要原厂 NPU 驱动和约 4 GB 可用空间。完成欢迎向导后，在 Voxt 主页和侧栏进入历史、转录、改写、会议或设置。点按 **Caps Lock** 开始听写，再按一次将文字输入当前输入框。[下载 Windows ARM64 版](https://github.com/ShiaoZhuang/voxt-snapdragon-asr/releases/download/v1.5.2/Snap-Voxt-1.5.2-windows-arm64.zip)
 
-需要润色文字或生成会议纪要时，可在外部工具中将选定的转录文本交给企业自选的 LLM API。此步骤由用户发起，离线听写本身无需调用 API。
+听写默认在本机完成。需要润色或生成会议纪要时，可在设置中配置 LLM 服务；启用后，相应内容会发送给所选服务。
 
-## 实现
+## 实现与开发
 
-- **前端**基于 Voxt，适配 Windows 麦克风、全局快捷键和文本输入。流式预览通过双缓存复用音频编码结果和主模型的 KV 缓存，减少预览与终稿之间的重复计算。
-- **后端**采用 llama.cpp 和 ggml-hexagon。音频编码器、Qwen3-ASR 主模型和 DFlash 草稿模型的推理均配置在骁龙 HTP NPU 上。DFlash 先预测候选 token，再由主模型批量验证，实现投机解码加速。
+前端基于 Voxt，适配 Windows 麦克风、全局快捷键和文本输入。流式预览复用音频编码结果和主模型 KV 缓存。后端使用 llama.cpp 和 ggml-hexagon，音频编码器、Qwen3-ASR 主模型和 DFlash 草稿模型均使用骁龙 HTP NPU。DFlash 通过投机解码加速生成。
 
-默认分支 `main` 提供正式版源码。在仓库根目录运行 `python product/build.py` 即可编译自己的版本。[构建指南](product/BUILD.md)
+默认分支 `main` 提供正式版源码。发行 ZIP 同时包含可运行程序和 `src/` 源码，可直接修改、重新编译和调试。[构建指南](product/BUILD.md)
