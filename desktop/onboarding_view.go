@@ -35,6 +35,17 @@ func onboardingView(c *ui.Context, state onboardingViewState, actions onboarding
 		panel.Width(dw).Height(dh).Radius(px(t, radiusCard)).Background(k.Bg).Border(1, k.Line).
 			Shadow(0, 16, 40, 0, ui.RGBA(0, 0, 0, 0.3)).Label(i18n.T("Set up Voxt"))
 		ui.Column(c).Fill().Children(func() {
+			if offlineDesktop && state.Try != nil {
+				ui.Column(c.Key("windows-quick-start")).Padding(px(t, sp4)).Gap(px(t, sp3)).Grow(1).Children(func() {
+					sectionTitle(c, i18n.T("Try dictation"))
+					caption(c, i18n.T("Press your dictation shortcut to start speaking. Press it again to finish. Outside this guide the result is inserted at the cursor."))
+					obTryCard(c, state.Try.Prefix, state.Try.Card, actions)
+					if ghostButton(c.Key("guide-close"), i18n.T("Close")).Clicked() {
+						actions.closeOnboarding()
+					}
+				})
+				return
+			}
 			obHeader(c, state, actions)
 			ui.Scroll(c.Key("ob-scroll-" + strconv.Itoa(state.Step))).Grow(1).MinHeight(0).Children(func() {
 				ui.Column(c).Padding(px(t, sp2), px(t, obPadX), px(t, sp5)).Gap(px(t, sp3)).Children(func() {

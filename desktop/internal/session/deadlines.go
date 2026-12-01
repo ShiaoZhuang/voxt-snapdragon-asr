@@ -1,6 +1,7 @@
 package session
 
 import (
+	"github.com/sgl-project/sglang-omni/Voxt/internal/settings"
 	"cmp"
 	"context"
 	"errors"
@@ -52,6 +53,8 @@ func (r *run) llmChatContext(parent context.Context, req llm.Request) (llm.Respo
 	defer cancel()
 	hint := ""
 	switch {
+	case settings.OfflineDesktop:
+		req.Images, req.ImagesRequired = nil, false
 	case len(r.req.Images) > 0:
 		req.Images, req.ImagesRequired = r.req.Images, true
 		hint = "box"

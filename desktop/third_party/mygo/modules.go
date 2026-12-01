@@ -27,9 +27,20 @@ type ShellModule struct{}
 // Shell opens URLs and files with the default applications.
 var Shell ShellModule
 
+// SetExternalURLPolicy restricts URLs handed to other applications. Configure it
+// once before App.Run. It applies to UI links as well as explicit shell calls.
+func (ShellModule) SetExternalURLPolicy(allow func(string) bool) {
+	externalURLPolicy = allow
+}
+
+var externalURLPolicy func(string) bool
+
 // OpenExternal opens a URL with the default application, e.g. a web page
 // in the default browser.
 func (ShellModule) OpenExternal(url string) error {
+	if externalURLPolicy != nil && !externalURLPolicy(url) {
+		return errors.New("external URL is disabled by application policy")
+	}
 	needsApp("Shell.OpenExternal")
 	return onMainValue(func() error { return backend().Shell().OpenExternal(url) })
 }

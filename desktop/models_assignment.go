@@ -100,7 +100,7 @@ func assignmentRowViewState(translator *i18n.Translator, input modelAssignmentSt
 	switch {
 	case available && !model.For(feature):
 		row.Note = translator.T("This model does not support this feature.")
-	case feature == hotkey.Transcribe && input.Kind == local.LLM && !input.Settings.Features.Transcribe.Enhance:
+	case !settings.ManagedTextServices && feature == hotkey.Transcribe && input.Kind == local.LLM && !input.Settings.Features.Transcribe.Enhance:
 		row.Note = translator.T("Clean-up is off. This model will be used when you turn it on.")
 	default:
 	}
@@ -112,6 +112,9 @@ func assignmentRowViewState(translator *i18n.Translator, input modelAssignmentSt
 func assignmentCurrentLabel(translator *i18n.Translator, input modelAssignmentStateInput, feature string) string {
 	ready := local.ForFeature(input.Installed, feature)
 	_, automatic := modelOptionsFor(translator, ready, ready)
+	if settings.ManagedTextServices && input.Kind == local.LLM {
+		automatic = translator.T("None")
+	}
 	current := assignmentModelID(&input.Settings, input.Kind, feature)
 	switch model, found := assignmentModelAt(ready, current); {
 	case current == "":

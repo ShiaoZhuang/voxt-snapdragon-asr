@@ -1,7 +1,7 @@
 # Voxt 骁龙 Windows ARM64 本地 ASR
 status: in-progress
 
-current_handoff: [HANDOFF-20261130-235114-voxt-snapdragon-asr.md](HANDOFF-20261130-235114-voxt-snapdragon-asr.md)
+current_handoff: [Snap-Voxt Windows 完整桌面发布](HANDOFF-20261201-010618-voxt-portable-release.md)
 
 ## 目标与边界
 保留 Voxt 交互和协议，从干净上游构建 Qwen3-ASR 1.7B + DFlash。旧骁龙原型只提供性能现象参考。

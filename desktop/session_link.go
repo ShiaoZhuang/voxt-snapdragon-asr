@@ -306,6 +306,9 @@ func resolver(lm local.Services) session.Resolver {
 // never picks an external API: the text would go to a provider the user
 // did not choose for the feature.
 func fallbackCandidates(kind session.Kind, s settings.Settings, ready []local.Model, chosen string) []string {
+	if settings.ManagedTextServices {
+		return nil
+	}
 	var ids []string
 	if fb := s.Features.Translate.Fallback; kind == store.KindTranslate && fb != "" && fb != chosen && slices.ContainsFunc(ready, func(x local.Model) bool { return x.ID == fb }) {
 		ids = append(ids, fb)

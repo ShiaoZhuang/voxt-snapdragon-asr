@@ -6,6 +6,7 @@ package main
 
 import (
 	"context"
+	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -147,6 +148,10 @@ func (a *app) checkModels() {
 	code := ""
 	link := modelsPath
 	switch {
+	case offlineDesktop && !asrOK:
+		code = "asr"
+		n = &core.Notification{Title: i18n.T("No speech model"), Body: i18n.T("Open the launcher to restore the local speech model.")}
+	case offlineDesktop:
 	case !asrOK && !llmOK:
 		code = "both"
 		n = &core.Notification{Title: i18n.T("No models"), Body: i18n.T("To start, install a speech model, then set up a language model.")}
@@ -205,16 +210,24 @@ func (a *app) cardAction(n core.Notification) {
 		a.relaunch() // updates.go
 		return
 	case linkImportLegacy:
+		if runtime.GOOS == "windows" {
+			return
+		}
 		a.dismissNotice(n.ID)
 		a.importLegacy() // legacy_import.go
 		return
 	case linkAnnouncement:
+		if runtime.GOOS == "windows" {
+			return
+		}
 		a.announceShown, a.announceShownOpen = n, true // shell_announcement_controller.go
 		return
 	}
 	if u, ok := strings.CutPrefix(n.Link, linkDownload); ok {
 		a.dismissNotice(n.ID)
-		openExternal(u) // updates_github.go
+		if runtime.GOOS != "windows" {
+			openExternal(u)
+		}
 		return
 	}
 	if setup, ok := strings.CutPrefix(n.Link, linkCompleteSetup); ok {

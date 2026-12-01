@@ -19,6 +19,10 @@ type meetingSettingsUI struct {
 }
 
 func meetingCaptureSettings(c *ui.Context, state settingsMeetingViewState, actions settingsMeetingActions, local *meetingSettingsUI) {
+	if offlineDesktop {
+		caption(c, i18n.T("Meetings record this PC’s microphone. Choose Save or Discard when you finish."))
+		return
+	}
 	captureMode := state.CaptureModeSelected
 	settingRow(c, "mt-mode-row", i18n.T("Capture mode"), "", func() {
 		if ui.Select(c.Key("mt-mode"), &captureMode, settingsLanguageLabels(state.CaptureModeOptions)).Label(i18n.T("Capture mode")).Changed() {

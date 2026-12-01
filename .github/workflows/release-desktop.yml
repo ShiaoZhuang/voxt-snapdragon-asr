@@ -7,16 +7,39 @@ on:
       tag:
         description: Release tag to check
         required: true
+      candidate:
+        description: Build and test the selected ref before publication
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
   desktop:
     runs-on: windows-11-arm
-    timeout-minutes: 20
+    timeout-minutes: 25
     env:
+      PYTHONUTF8: 1
       TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
+      - uses: actions/checkout@v4
+        if: inputs.candidate
+      - name: Build candidate from this commit
+        if: inputs.candidate
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python product/build.py --zip
+          if ($LASTEXITCODE) { throw 'Candidate build failed' }
+          Copy-Item "dist/Snap-Voxt-$($env:TAG.TrimStart('v'))-windows-arm64.zip" release.zip
+      - uses: actions/upload-artifact@v4
+        if: inputs.candidate
+        with:
+          name: snap-voxt-candidate
+          path: dist/*.zip
+          compression-level: 0
+          retention-days: 5
       - name: Download and verify the published ZIP
+        if: github.event_name == 'release' || !inputs.candidate
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
@@ -25,6 +48,9 @@ jobs:
           if (!$asset) { throw 'Release ZIP missing' }
           curl.exe -fsSL --ssl-revoke-best-effort --max-time 300 -o release.zip $asset.browser_download_url
           if ($LASTEXITCODE -or ('sha256:' + (Get-FileHash release.zip).Hash.ToLowerInvariant()) -ne $asset.digest) { throw 'Release ZIP download or hash failed' }
+      - name: Extract ZIP
+        shell: pwsh
+        run: |
           $root = Join-Path $env:RUNNER_TEMP 'Snap'
           tar.exe -xf release.zip -C (New-Item -ItemType Directory $root).FullName
           if ($LASTEXITCODE) { throw 'Extraction failed' }
@@ -35,6 +61,10 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $env:VOXT_WINDOWS_STARTUP_LOG = "$env:APP_ROOT/startup.log"
           $env:VOXT_WINDOWS_HOTKEY_STATUS = "$env:APP_ROOT/keys.json"
+          $start = Get-Date
+          # Filtering Platform Connection records include the originating executable.
+          auditpol /set /subcategory:"{0CCE9226-69AE-11D9-BED3-505054503030}" /success:enable /failure:enable
+          if ($LASTEXITCODE) { throw 'Could not enable Windows connection auditing' }
           $app = Start-Process "$env:APP_ROOT/app/Snap-Voxt.exe" -WorkingDirectory "$env:APP_ROOT/app" -PassThru
           try {
             for ($i=0; $i -lt 90; $i++) {
@@ -44,6 +74,24 @@ jobs:
                 $keys = Get-Content $env:VOXT_WINDOWS_HOTKEY_STATUS -Raw | ConvertFrom-Json
                 if ($keys.installed -and $keys.binding -eq 'Caps Lock' -and ($app.Modules.ModuleName -contains 'mygo-sqlite3.dll')) {
                   Write-Host 'Snap-Voxt main window is responding, SQLite loaded, Caps Lock registered.'
+                  $probe = Start-Process curl.exe -ArgumentList '-fsS','--ssl-revoke-best-effort','--max-time','15','--output','NUL','https://api.github.com/zen' -NoNewWindow -Wait -PassThru
+                  if ($probe.ExitCode) { throw 'Network audit control connection failed' }
+                  Start-Sleep 12
+                  $events = Get-WinEvent -FilterHashtable @{LogName='Security'; Id=5156,5157; StartTime=$start} -ErrorAction SilentlyContinue
+                  $count = 0
+                  $probeObserved = $false
+                  foreach ($event in $events) {
+                    $fields = @{}
+                    foreach ($d in ([xml]$event.ToXml()).Event.EventData.Data) { $fields[$d.Name] = [string]$d.'#text' }
+                    $name = $fields.Application
+                    if ($event.Id -eq 5156 -and $name -match '\bcurl\.exe$' -and [int64]$fields.ProcessID -eq $probe.Id -and $fields.Direction -eq '%%14593') { $probeObserved = $true }
+                    if ($name -match '\\Snap\\app\\(?:backend\\qwen3_asr_server|Snap-Voxt|voxtnew-helper)\.exe$') {
+                      $count++
+                      if ($fields.DestAddress -notin @('127.0.0.1','::1','0.0.0.0','::') -and $fields.Direction -eq '%%14593') { throw "Unexpected outbound connection from $name to $($fields.DestAddress)" }
+                    }
+                  }
+                  if (!$probeObserved) { throw 'Control connection missing from the Windows filtering-platform audit' }
+                  Write-Host "Startup audit checked desktop/helper/server connection events: $count."
                   return
                 }
               }
@@ -61,5 +109,5 @@ jobs:
           python product/build.py --out .. --debug
           if ($LASTEXITCODE) { throw 'Rebuild from ZIP failed' }
           Set-Location desktop
-          go test -count=1 -run '^TestWindowsCredentialRoundTrip$' ./internal/secrets
-          if ($LASTEXITCODE) { throw 'Credential Manager round trip failed' }
+          go test -count=1 -run 'Test(Snap|Windows|ManagedQGenie|QGenie|OfflinePrivacy|EnterpriseOriginalTarget)' . ./internal/settings ./internal/session ./internal/meeting ./internal/models ./internal/secrets ./internal/providers ./internal/codexauth ./internal/deliver
+          if ($LASTEXITCODE) { throw 'Windows product regression failed' }

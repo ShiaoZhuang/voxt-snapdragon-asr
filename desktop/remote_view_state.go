@@ -51,6 +51,7 @@ type remoteWaitStateInput struct {
 }
 
 type remoteViewState struct {
+	Managed bool                    `json:"managed,omitempty"`
 	BackBar *remoteBackBarViewState `json:"back_bar,omitempty"`
 	Wait    remoteWaitViewState     `json:"wait"`
 	Switch  bool                    `json:"switch,omitempty"`
@@ -126,7 +127,7 @@ type remoteServiceStateInput struct {
 
 func buildRemotePageViewState(translator *i18n.Translator, input remotePageStateInput) remoteViewState {
 	state := remoteViewState{
-		Wait:   buildRemoteWaitViewState(translator, input.Wait),
+		Managed: settings.ManagedTextServices, Wait: buildRemoteWaitViewState(translator, input.Wait),
 		Switch: input.Switch,
 		Cards:  buildRemoteCardsViewState(translator, input.Cards),
 	}
@@ -174,6 +175,12 @@ func buildRemoteCardsViewState(translator *i18n.Translator, input remoteCardsSta
 		default:
 			online = append(online, card)
 		}
+	}
+	if settings.ManagedTextServices {
+		if cards := append(mine, append(here, online...)...); len(cards) > 0 {
+			state.Groups = []remoteServiceGroupState{{Key: "qgenie", Title: translator.T("Company text service"), Cards: cards}}
+		}
+		return state
 	}
 	if input.Kind == local.ASR {
 		if len(mine) > 0 {

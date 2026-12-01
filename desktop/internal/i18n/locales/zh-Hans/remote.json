@@ -1,4 +1,11 @@
 {
+  "Company text service": "公司文本服务",
+  "QGenie is unavailable. Ask your administrator to configure the company text service.": "QGenie 尚未配置。请联系管理员配置公司文本服务。",
+  "To use QGenie, save your model and API key, then choose it for the features that may send text.": "如需使用 QGenie，请先保存模型和 API 密钥，再为允许发送文本的具体功能选择 QGenie。",
+  "Saved in Windows Credential Manager for this QGenie address.": "密钥按 QGenie 地址保存在 Windows 凭据管理器中。",
+  "Selected features send text to %s.": "已选择 QGenie 的功能会将文本发送至 %s。",
+  "Could not save the key in Windows Credential Manager.": "无法将密钥保存到 Windows 凭据管理器。",
+  "Could not remove the key from Windows Credential Manager.": "无法从 Windows 凭据管理器中删除密钥。",
   "%d ms": "%d 毫秒",
   "%s removed": "已移除 %s",
   "%s saved": "已保存 %s",

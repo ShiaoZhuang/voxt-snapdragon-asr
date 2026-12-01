@@ -9,6 +9,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -76,6 +77,9 @@ func (a *app) openHistoryAccess() {
 }
 
 func (a *app) syncHistoryAccess() {
+	if runtime.GOOS == "windows" {
+		return
+	}
 	privacy := a.prefs.Privacy
 	days := a.prefs.History.Days()
 	if a.prefs.History.CleanupOff {
@@ -222,5 +226,7 @@ func (a *app) copyHistoryAccessCommand() {
 }
 
 func (a *app) openHistoryAccessDocs() {
-	go mygo.Shell.OpenExternal(historyDocsLink)
+	if runtime.GOOS != "windows" {
+		go mygo.Shell.OpenExternal(historyDocsLink)
+	}
 }

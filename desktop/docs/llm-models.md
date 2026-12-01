@@ -1,5 +1,13 @@
 # The language models
 
+## Snap-Voxt on Windows
+
+Windows dictation uses the packaged local speech recognizer. Text assistance starts disabled. To provision it, an administrator sets `SNAP_VOXT_QGENIE_URL` in the environment inherited by the launcher to the approved company QGenie HTTPS API root, including its deployment path, for example `https://qgenie.company.example/v1`. Restart the launcher and desktop after changing this setting. An empty or invalid address disables QGenie.
+
+In Settings → Language models, the user enters the company model ID and API key, saves the setup, and chooses the features that may send text under **Apply to**. Translate, Rewrite and Meetings each require a selection. The **Test connection** button sends a short test prompt. Text requests use `POST <API root>/chat/completions`. Windows Credential Manager stores the key under an account scoped to the complete API root. A change of deployment requires entering the new credential and assigning the features again.
+
+## Earlier macOS models
+
 *History: Voxt's own language models retired in 2.1 (its language models are the remote services the user sets up), and their process `voxtnew-llm` (`llm/`, `internal/llmrt`, the llm protocol) was removed after. This page keeps what was measured on them; the links into `llm/` and the protocol point at the code as it was (git history).*
 
 VoxtNew ran three curated language models in `voxtnew-llm`, and two of the ActNow family's that other apps installed ([below](#borrowed-models-family-f1)). Their catalogue entries (repository, revision, files) were in `internal/models/catalog.go`; how they ran was one table, `internal/llmrt/models.go`, sent with every chat (the process kept no settings). The `llm/` and `llm-protocol.md` sources named on this page are available in git history.

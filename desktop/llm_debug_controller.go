@@ -187,6 +187,9 @@ func (a *app) prepareLLMDebug() {
 }
 
 func (a *app) runRemoteDebug() {
+	if settings.ManagedTextServices {
+		return
+	}
 	a.prepareLLMDebug()
 	setups := a.llmDebugSetups()
 	if len(setups) == 0 {

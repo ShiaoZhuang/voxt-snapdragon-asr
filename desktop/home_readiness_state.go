@@ -45,17 +45,19 @@ type homeReadinessInput struct {
 func buildHomeReadinessList(translator *i18n.Translator, features settings.Features, input homeReadinessInput) []homeReadinessViewState {
 	var out []homeReadinessViewState
 	out = append(out, buildHomeSpeechReadiness(translator, input))
-	if !input.LanguageModelReady {
+	if !input.LanguageModelReady && !offlineDesktop {
 		out = append(out, homeReadinessViewState{Key: "home-llm", Title: translator.T("Language model"), Kind: "warn",
 			Text:   translator.T("No language model is set up. Translate and Rewrite need one, and Transcribe types the text as recognised."),
 			Action: translator.T("Open Language models"), Fix: homeFixLanguageModels})
-	} else {
+	} else if input.LanguageModelReady {
 		out = append(out, homeReadinessViewState{Key: "home-llm", Title: translator.T("Language model"), OK: true, Text: input.LanguageModelName})
 	}
 	switch {
 	case !input.PermissionsChecked:
 	case input.Microphone == permission.Granted:
 		out = append(out, homeReadinessViewState{Key: "home-mic", Title: translator.T("Microphone"), OK: true, Text: translator.T("Allowed")})
+	case offlineDesktop:
+		out = append(out, homeReadinessViewState{Key: "home-mic", Title: translator.T("Microphone"), Kind: "warn", Text: translator.T("Check microphone access in Windows Settings."), Action: translator.T("Open Permissions"), Fix: homeFixPermissions})
 	case input.Microphone == permission.NotDetermined:
 		out = append(out, homeReadinessViewState{Key: "home-mic", Title: translator.T("Microphone"), Kind: "info",
 			Text: translator.T("macOS asks for the microphone the first time you record."), Action: translator.T("Ask now"), Fix: homeFixMicrophone})
@@ -64,7 +66,7 @@ func buildHomeReadinessList(translator *i18n.Translator, features settings.Featu
 			Text: translator.T("Voxt does not have microphone access. Allow it in System Settings."), Action: translator.T("Open Permissions"), Fix: homeFixPermissions})
 	}
 	switch {
-	case !input.PermissionsChecked:
+	case !input.PermissionsChecked || offlineDesktop:
 	case input.Accessibility:
 		out = append(out, homeReadinessViewState{Key: "home-access", Title: translator.T("Accessibility"), OK: true, Text: translator.T("Allowed")})
 	default:
@@ -92,6 +94,10 @@ func buildHomeSpeechReadiness(translator *i18n.Translator, input homeReadinessIn
 	state := homeReadinessViewState{Key: "home-asr", Title: translator.T("Speech recognition")}
 	if input.SpeechReady && (input.SpeechModelID != dictation.ModelID || input.SpeechExplicit) {
 		state.OK, state.Text = true, input.SpeechModelName
+		return state
+	}
+	if offlineDesktop {
+		state.Kind, state.Text, state.Action, state.Fix = "warn", translator.T("Open the launcher to restore the local speech model."), translator.T("Open Speech models"), homeFixSpeechModels
 		return state
 	}
 	state.Kind, state.Text = "warn", translator.T("No speech model is installed. Install one to transcribe, translate and rewrite by voice.")

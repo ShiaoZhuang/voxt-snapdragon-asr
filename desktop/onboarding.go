@@ -115,7 +115,11 @@ func (a *app) openOnboarding() {
 	}
 	a.ob.block, a.ob.hint = nil, ""
 	a.ob.found = nil
-	a.ob.legacyAvailable = legacyLibrary() != ""
+	if offlineDesktop {
+		a.ob.step = obTranscribe
+	} else {
+		a.ob.legacyAvailable = legacyLibrary() != ""
+	}
 	a.recheckPermissions()
 	if a.ob.step == obModels {
 		a.obSurvey() // onboarding_models.go
@@ -142,6 +146,9 @@ func (a *app) dismissOnboardingBack() { a.ob.awayTo = "" }
 
 // maybeOnboard opens the guide on the first start (openWindow).
 func (a *app) maybeOnboard() {
+	if offlineDesktop {
+		return
+	}
 	if !a.prefs.Setup.Done {
 		a.openOnboarding()
 	}

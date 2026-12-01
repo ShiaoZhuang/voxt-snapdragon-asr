@@ -1,6 +1,8 @@
 package codexauth
 
 import (
+	"github.com/sgl-project/sglang-omni/Voxt/internal/settings"
+
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -132,6 +134,9 @@ func (s *Session) authorizeURL(redirect, state, challenge string) string {
 // login timeout, then closes the listener. It returns the account's email
 // ("" when the service gave none).
 func (s *Session) Login(ctx context.Context, open func(url string) error) (string, error) {
+	if settings.ManagedTextServices {
+		return "", ErrSignedOut
+	}
 	verifier, err := randomString(64)
 	if err != nil {
 		return "", &Error{Kind: KindExchange, Err: err}

@@ -1,12 +1,10 @@
 {
   "name": "Snap-Voxt",
-  "identifier": "dev.hehehai.voxtnew",
-  "version": "1.5.2",
-  "copyright": "Copyright © 2026 the SGLang-Omni Team. Licensed under the Apache License 2.0.",
+  "identifier": "io.github.shiaozhuang.snap-voxt",
+  "version": "1.5.3",
+  "copyright": "Snap-Voxt. Includes Voxt, Copyright © 2026 the SGLang-Omni Team. See the bundled NOTICE and licences.",
   "out": "build",
-  "urlSchemes": [
-    "voxtnew"
-  ],
+  "urlSchemes": [],
   "resources": [
     "LICENSE",
     "NOTICE",

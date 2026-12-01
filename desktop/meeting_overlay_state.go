@@ -96,6 +96,9 @@ func buildMeetingOverlayViewState(translator *i18n.Translator, snapshot meeting.
 		state.ProblemText = meetingOverlayStateProblemText(translator, snapshot.Problem.Key)
 	}
 	for _, mode := range []meeting.Mode{meeting.ModeMeeting, meeting.ModeSubtitles, meeting.ModeRecording} {
+		if offlineDesktop && mode != meeting.ModeRecording {
+			continue
+		}
 		state.Modes = append(state.Modes, meetingModeOptionState{
 			ID: string(mode), Title: meetingOverlayModeTitle(translator, mode), Hint: meetingOverlayModeHint(translator, mode), Selected: snapshot.Mode == mode,
 		})

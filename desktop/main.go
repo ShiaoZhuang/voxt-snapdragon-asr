@@ -38,6 +38,7 @@ func main() {
 			log.Fatal(err)
 		}
 		useSnapdragonProfile(filepath.Dir(exe))
+		mygo.Shell.SetExternalURLPolicy(allowWindowsExternalURL)
 	}
 	stopStartupWatch := traceWindowsStartup()
 	defer stopStartupWatch()
@@ -50,6 +51,10 @@ func main() {
 	}
 	// `Voxt history …` (history_cli.go) only talks to the running app: no
 	// window, no data, no lock.
+	if runtime.GOOS == "windows" && len(os.Args) > 1 && (os.Args[1] == "history" || os.Args[1] == "transcribe") {
+		log.Print("This desktop release does not expose a command-line socket.")
+		os.Exit(2)
+	}
 	if len(os.Args) > 1 && os.Args[1] == "history" {
 		os.Exit(runHistoryCLI(os.Args[2:]))
 	}
@@ -101,7 +106,9 @@ func main() {
 	// installs only when the user says so, unless they turn on
 	// Settings → About → Install updates automatically.
 	startupStage("plugin-setup")
-	mygo.Use(native.New(updater.Options{}))
+	if runtime.GOOS != "windows" {
+		mygo.Use(native.New(updater.Options{}))
+	}
 
 	startupStage("data-directory")
 	home, err := mygo.App.Path(mygo.PathUserData)
@@ -152,9 +159,9 @@ func main() {
 	}
 	a.bundleStale = h.stale
 	startupStage("update-setup")
-	a.connectUpdates()                    // updates.go
-	a.keepReleaseCard(mygo.App.Version()) // updates_github.go
 	if runtime.GOOS != "windows" {
+		a.connectUpdates()
+		a.keepReleaseCard(mygo.App.Version())
 		a.startFamily()
 	}
 	// Out of the Dock from launch: an app that starts in the Dock and
@@ -172,18 +179,14 @@ func main() {
 		a.openTray()          // tray.go: the menu bar icon, close to the menu bar
 		a.applyDock()         // tray.go: in the Dock or not
 		a.connectWindowLife() // tray.go
-		if runtime.GOOS == "windows" {
-			// a.async runs inline until a.win exists. Discovery and migration
-			// must run behind the initial window, off the Windows UI thread.
-			a.startFamily()
-		}
-		a.watchBundle()          // updates.go: an update installed while it runs
-		a.watchReleases()        // updates_github.go: the daily check without a feed
-		a.expireRecordings()     // history_retry.go: recordings kept for a retry, past their time
-		a.expireMeetingAudio()   // meeting_audio.go: a failed meeting's recording, past its 7 days
-		a.openHistoryAccess()    // history_access.go: the socket, when the setting is on
-		a.openTranscribeSocket() // transcribe_socket.go: `Voxt transcribe`
+
+		a.watchBundle()        // updates.go: an update installed while it runs
+		a.watchReleases()      // updates_github.go: the daily check without a feed
+		a.expireRecordings()   // history_retry.go: recordings kept for a retry, past their time
+		a.expireMeetingAudio() // meeting_audio.go: a failed meeting's recording, past its 7 days
 		if runtime.GOOS != "windows" {
+			a.openHistoryAccess()
+			a.openTranscribeSocket()
 			a.announceURL = announce.URL
 			a.checkAnnouncements()
 		} // announcements.go

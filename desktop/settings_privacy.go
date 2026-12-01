@@ -24,6 +24,20 @@ type settingsPrivacyLocalUI struct {
 }
 
 func privacySettings(c *ui.Context, state settingsPrivacyViewState, actions settingsPrivacyActions, local *settingsPrivacyLocalUI, historyLocal *historyAccessLocalUI) {
+	if offlineDesktop {
+		sectionTitle(c, i18n.T("Dictation privacy"))
+		caption(c, i18n.T("Speech is recognised on this device. Dictation uses no language model. Screenshots, clipboard images and correction watching are disabled."))
+		caption(c, i18n.T("Only features you explicitly use with QGenie send text to the configured enterprise endpoint."))
+		settingRow(c, "priv-history", i18n.T("Save text history on this device"), i18n.T("Dictation audio is discarded after recognition, including failed and cancelled recordings."), func() {
+			if ui.Switch(c.Key("priv-history"), &local.keepHistory).Label(i18n.T("Save text history on this device")).Changed() {
+				actions.setKeepHistory(local.keepHistory)
+			}
+		})
+		caption(c, i18n.T("After recording a meeting, choose Save to keep its audio and transcript or Discard to remove them."))
+		privacyHistoryActions(c, actions, local)
+		clearHistoryDialog(c, actions, local)
+		return
+	}
 	t := c.Theme()
 	sectionTitle(c, i18n.T("What leaves this Mac"))
 	ui.Column(c.Key("priv-list")).Gap(px(t, sp1)).Children(func() {
@@ -68,16 +82,7 @@ func privacySettings(c *ui.Context, state settingsPrivacyViewState, actions sett
 			actions.setKeepAudio(local.keepAudio)
 		}
 	})
-	settingRow(c, "priv-hist-settings", i18n.T("History settings"), "", func() {
-		if ui.Button(c.Key("priv-hist-settings"), i18n.T("Open…")).Clicked() {
-			actions.showHistorySettings()
-		}
-	})
-	settingRow(c, "priv-clear", i18n.T("Clear history"), i18n.T("Deletes every entry and its recording. Your dictionary and settings stay."), func() {
-		if ui.Button(c.Key("priv-clear"), i18n.T("Clear…")).Clicked() {
-			local.clearHistoryAsk = true
-		}
-	})
+	privacyHistoryActions(c, actions, local)
 
 	historyAccessSection(c, &state.HistoryAccess, actions, historyLocal) // history_access.go
 
@@ -88,6 +93,19 @@ func privacySettings(c *ui.Context, state settingsPrivacyViewState, actions sett
 		}
 	})
 	clearHistoryDialog(c, actions, local)
+}
+
+func privacyHistoryActions(c *ui.Context, actions settingsPrivacyActions, local *settingsPrivacyLocalUI) {
+	settingRow(c, "priv-hist-settings", i18n.T("History settings"), "", func() {
+		if ui.Button(c.Key("priv-hist-settings"), i18n.T("Open…")).Clicked() {
+			actions.showHistorySettings()
+		}
+	})
+	settingRow(c, "priv-clear", i18n.T("Clear history"), i18n.T("Deletes every entry and its recording. Your dictionary and settings stay."), func() {
+		if ui.Button(c.Key("priv-clear"), i18n.T("Clear…")).Clicked() {
+			local.clearHistoryAsk = true
+		}
+	})
 }
 
 // clearHistoryDialog confirms Clear the history.

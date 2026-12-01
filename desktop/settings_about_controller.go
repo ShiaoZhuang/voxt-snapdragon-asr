@@ -158,7 +158,9 @@ func (a *app) runSelfCheck() {
 		} else {
 			add("microphone", translator.T("Microphone"), "warn", text)
 		}
-		if perms.access {
+		if runtime.GOOS == "windows" {
+			add("input", translator.T("Text input"), "info", translator.T("Try Caps Lock dictation in a Windows text field to check input."))
+		} else if perms.access {
 			add("accessibility", translator.T("Accessibility"), "pass", translator.T("Allowed"))
 		} else {
 			add("accessibility", translator.T("Accessibility"), "warn", translator.T("Not allowed, so results are copied instead of typed."))
@@ -228,6 +230,9 @@ var bundleDir string
 
 // saveBundle asks where, then writes the diagnostic bundle.
 func (a *app) saveBundle() {
+	if runtime.GOOS == "windows" {
+		return
+	}
 	diag, prefs, logs := a.diagnosticsText(), a.prefs, a.logDir
 	name := "Voxt diagnostics " + time.Now().Format("2006-01-02 1504") + ".zip"
 	write := func(dst string) {
@@ -292,6 +297,9 @@ func (a *app) copyDiagnostics(services aboutServices) {
 }
 
 func (a *app) reportBug(services aboutServices) {
+	if runtime.GOOS == "windows" {
+		return
+	}
 	reportURL := a.bugReportURL()
 	if a.win == nil {
 		services.OpenURL(reportURL)

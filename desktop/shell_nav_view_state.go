@@ -72,7 +72,7 @@ type navViewStateInput struct {
 func buildNavViewState(translator *i18n.Translator, input navViewStateInput) navViewState {
 	state := navViewState{
 		Current:          input.Current,
-		Settings:         navPageViewState{Path: settingsPath, Title: pageTitleFor(translator, settingsPath), Keys: "⌘,"},
+		Settings:         navPageViewState{Path: settingsPath, Title: pageTitleFor(translator, settingsPath), Keys: windowKeys("⌘,")},
 		SettingsSelected: input.SettingsOpen,
 		NoticesCount:     input.Notices,
 		ClosedSections:   input.Closed,

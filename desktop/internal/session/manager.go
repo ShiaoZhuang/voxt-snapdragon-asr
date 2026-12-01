@@ -206,7 +206,7 @@ func (m *Manager) Start(req StartRequest) (string, error) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r := &run{
-		m: m, id: m.cfg.NewID(), req: req, settings: m.cfg.Settings(), ctx: ctx, cancel: cancel,
+		m: m, id: m.cfg.NewID(), req: req, settings: m.sessionSettings(), ctx: ctx, cancel: cancel,
 		stop: make(chan struct{}), recorded: make(chan struct{}), pcm: newPCMBuffer(),
 		svcResolved: make(chan struct{}),
 	}
@@ -231,6 +231,15 @@ func (m *Manager) Start(req StartRequest) (string, error) {
 	r.startScene()
 	go r.main()
 	return r.id, nil
+}
+
+// sessionSettings applies the privacy boundary even to settings supplied outside the store.
+func (m *Manager) sessionSettings() settings.Settings {
+	s := m.cfg.Settings()
+	if settings.OfflineDesktop {
+		s.ApplyOfflinePrivacy()
+	}
+	return s
 }
 
 // Background lets the current session's answer finish composing beside a

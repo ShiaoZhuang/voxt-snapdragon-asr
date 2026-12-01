@@ -1,6 +1,7 @@
 package meeting
 
 import (
+	"github.com/sgl-project/sglang-omni/Voxt/internal/settings"
 	"context"
 	"fmt"
 
@@ -66,7 +67,7 @@ func (m *Manager) runFinalize(ctx context.Context, mt store.Meeting) {
 		return
 	}
 	meetingID := mt.ID
-	auto := !m.cfg.Settings().NoAutoSummary
+	auto := !settings.OfflineDesktop && !m.cfg.Settings().NoAutoSummary
 	m.state = StateDone
 	m.snap.State = StateDone
 	m.resetAfterDone()

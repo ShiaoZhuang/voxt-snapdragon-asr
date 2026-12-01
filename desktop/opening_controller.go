@@ -14,7 +14,7 @@ const openingDuration = 3200 * time.Millisecond
 // startOpening plays the opening on the first start of a setup not done
 // yet, and remembers it played.
 func (a *app) startOpening() {
-	if a.prefs.Setup.Done || a.prefs.Setup.OpeningShown {
+	if offlineDesktop || a.prefs.Setup.Done || a.prefs.Setup.OpeningShown {
 		return
 	}
 	a.openingStarted = time.Now()

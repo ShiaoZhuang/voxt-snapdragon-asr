@@ -69,6 +69,7 @@ type shortcutPresetActions interface {
 }
 
 type settingsShortcutsActions interface {
+	setWindowsDictationShortcut(keys string)
 	shortcutPresetActions
 	openShortcutPermissions()
 	openShortcutFeature(path string)

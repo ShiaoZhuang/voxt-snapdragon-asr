@@ -171,6 +171,15 @@ type modelsViewStateInput struct {
 }
 
 func buildModelsViewState(translator *i18n.Translator, input modelsViewStateInput) modelsViewState {
+	if offlineDesktop {
+		status := input.Status[models.ASRAccurate]
+		detail := translator.T("The launcher installs and verifies the model files.")
+		if !status.Installed {
+			detail = translator.T("Model files are missing. Open the Snap-Voxt launcher to restore them.")
+		}
+		row := modelRowViewState{ID: models.ASRAccurate, Kind: string(models.ASR), Name: "Qwen3-ASR 1.7B Q8_0 + DFlash Q4_0", Installed: status.Installed, About: detail}
+		return modelsViewState{ASR: []modelCardViewState{{Key: "snapdragon-asr", Rows: []modelRowViewState{row}}}, SpeechContext: input.Settings.Dictionary.SpeechContext}
+	}
 	state := modelsViewState{
 		ASR: buildModelCards(translator, input, models.ASR), LLM: buildModelCards(translator, input, models.LLM),
 		Hidden: buildHiddenModelCards(translator, input), HiddenOpen: input.HiddenOpen,
@@ -365,6 +374,9 @@ func buildModelProgress(translator *i18n.Translator, model models.Model, status 
 }
 
 func buildModelActions(translator *i18n.Translator, input modelsViewStateInput, model models.Model, status models.Status) []modelActionViewState {
+	if offlineDesktop {
+		return nil
+	}
 	name := uitext.ModelNameFor(translator, model.ID)
 	switch {
 	case status.Downloading:

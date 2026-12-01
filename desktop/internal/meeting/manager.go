@@ -67,7 +67,9 @@ func NewManager(cfg Config) *Manager {
 
 // Start opens a meeting and begins capture on every track mode needs.
 func (m *Manager) Start(ctx context.Context, req StartRequest) (string, error) {
-	if req.Mode == "" {
+	if settings.OfflineDesktop {
+		req.Mode = ModeRecording
+	} else if req.Mode == "" {
 		req.Mode = ModeMeeting
 	}
 	free, err := m.cfg.FreeSpace(m.cfg.Dir)
@@ -228,6 +230,9 @@ func (m *Manager) Resume(ctx context.Context, id string) error {
 
 // SetMode switches capture tracks without resetting the timeline.
 func (m *Manager) SetMode(ctx context.Context, id string, mode Mode) error {
+	if settings.OfflineDesktop && mode != ModeRecording {
+		return fmt.Errorf("meeting: only microphone recording is available")
+	}
 	m.mu.Lock()
 	if err := m.requireID(id); err != nil {
 		m.mu.Unlock()
@@ -277,7 +282,7 @@ func (m *Manager) Finish(ctx context.Context, id string) error {
 		m.mu.Unlock()
 		return nil
 	}
-	keep := m.cfg.Privacy().KeepHistory
+	keep := !settings.OfflineDesktop && m.cfg.Privacy().KeepHistory
 	m.stopAllTracksLocked()
 	if m.archive != nil {
 		_ = m.archive.Close()
@@ -306,7 +311,7 @@ func (m *Manager) Finish(ctx context.Context, id string) error {
 		m.state = StateDone
 		m.snap.State = StateDone
 		meetingID := m.id
-		auto := !m.cfg.Settings().NoAutoSummary
+		auto := !settings.OfflineDesktop && !m.cfg.Settings().NoAutoSummary
 		m.mu.Unlock()
 		if err := m.cfg.Store.UpdateMeeting(ctx, mt); err != nil {
 			return err
@@ -356,7 +361,7 @@ func (m *Manager) Save(ctx context.Context, id string) error {
 		return err
 	}
 	meetingID := m.id
-	auto := !m.cfg.Settings().NoAutoSummary
+	auto := !settings.OfflineDesktop && !m.cfg.Settings().NoAutoSummary
 	m.state = StateDone
 	m.snap.State = StateDone
 	m.resetAfterDone()

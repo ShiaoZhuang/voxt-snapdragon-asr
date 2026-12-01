@@ -50,10 +50,14 @@ func featurePage(c *ui.Context, state *featureViewState, actions featureActions,
 		case "rewrite":
 			rewriteSettings(c, &state.Prompt, actions)
 		default:
-			trEnhance(c, &state.Models.Cleanup, actions)
+			if !offlineDesktop {
+				trEnhance(c, &state.Models.Cleanup, actions)
+			}
 		}
 		cardSetting(c, state.Prefix, state.Feature, &state.Prompt.Card, actions)
-		featureRules(c, state.Prefix, state.Feature, &state.Prompt.Rules, actions, local)
+		if !offlineDesktop {
+			featureRules(c, state.Prefix, state.Feature, &state.Prompt.Rules, actions, local)
+		}
 		sectionTitle(c, i18n.T("Try it"))
 		tryCard(c, &state.Try, tryActions)
 	}

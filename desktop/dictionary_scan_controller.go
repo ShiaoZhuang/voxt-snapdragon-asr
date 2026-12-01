@@ -43,6 +43,9 @@ func (a *app) scanOpen(id string) func(context.Context) (local.Chat, local.Model
 }
 
 func (a *app) openDictionaryScan() {
+	if offlineDesktop {
+		return
+	}
 	model, ok := a.scanModel()
 	if ok {
 		a.openScan(model)
@@ -77,6 +80,9 @@ func scanFoundText(found int) string {
 }
 
 func (a *app) startScan() {
+	if offlineDesktop {
+		return
+	}
 	state := &a.dv.scan
 	ctx, cancel := context.WithCancel(context.Background())
 	state.running, state.cancel, state.total = true, cancel, state.count

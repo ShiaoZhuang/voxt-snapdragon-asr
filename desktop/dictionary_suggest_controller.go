@@ -20,6 +20,9 @@ func (a *app) openDictionary() {
 }
 
 func (a *app) loadSuggestions() {
+	if offlineDesktop {
+		return
+	}
 	a.suggestionReads++
 	read, book := a.suggestionReads, a.book
 	a.async(func() {

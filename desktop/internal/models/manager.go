@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"os"
+	"runtime"
 	"slices"
 	"sync"
 	"time"
@@ -81,10 +83,11 @@ type Status struct {
 // Manager keeps the catalogue's models in the family's library.
 // Goroutine-safe.
 type Manager struct {
-	store    *fammodels.Store
-	opt      Options
-	catalog  []Model
-	packaged map[string]string // read-only model directories supplied by the launcher
+	store       *fammodels.Store
+	opt         Options
+	catalog     []Model
+	packageOnly bool
+	packageDir  string
 
 	refreshMu sync.Mutex // one Refresh at a time: a slow one never writes over a later one
 	mu        sync.Mutex
@@ -112,12 +115,17 @@ func Open(opt Options) *Manager {
 	if opt.Store == nil {
 		panic("models: Open without a Store")
 	}
-	m := &Manager{store: opt.Store, opt: opt, catalog: opt.Catalog, packaged: snapdragonModels(),
+	dir := os.Getenv("VOXT_SNAPDRAGON_MODELS")
+	m := &Manager{store: opt.Store, opt: opt, catalog: opt.Catalog, packageOnly: dir != "" || runtime.GOOS == "windows", packageDir: dir,
 		status: map[string]Status{}, jobs: map[string]*job{}, busy: map[string]*job{}}
-	if m.catalog == nil {
-		m.catalog = catalog
+	if m.packageOnly {
+		m.catalog = snapdragonCatalog
+	} else {
+		if m.catalog == nil {
+			m.catalog = catalog
+		}
+		m.client = m.newClient(opt.Network)
 	}
-	m.client = m.newClient(opt.Network)
 	m.refresh()
 	return m
 }
@@ -130,6 +138,9 @@ func (m *Manager) newClient(n Network) *hfhub.Client {
 // SetNetwork changes the way to the Hub; downloads already running keep
 // theirs.
 func (m *Manager) SetNetwork(n Network) {
+	if m.packageOnly {
+		return
+	}
 	c := m.newClient(n)
 	m.mu.Lock()
 	m.client = c
@@ -164,8 +175,11 @@ func (m *Manager) Installed(id string) bool {
 
 // Dir is the snapshot folder of model id, "" when it is not installed.
 func (m *Manager) Dir(id string) string {
-	if dir := m.packaged[id]; dir != "" {
-		return dir
+	if m.packageOnly {
+		if m.Packaged(id) && m.Installed(id) {
+			return m.packageDir
+		}
+		return ""
 	}
 	mod, ok := m.Lookup(id)
 	m.mu.Lock()
@@ -201,6 +215,15 @@ func (m *Manager) Refresh() {
 func (m *Manager) refresh() {
 	m.refreshMu.Lock()
 	defer m.refreshMu.Unlock()
+	if m.packageOnly {
+		ready := completePackage(m.packageDir)
+		m.mu.Lock()
+		for _, mod := range m.catalog {
+			m.status[mod.ID] = Status{OnDisk: ready, Installed: ready}
+		}
+		m.mu.Unlock()
+		return
+	}
 	tombs, _ := m.store.ApplyTombstones()
 	all, _ := m.store.Claims()
 	survey := map[fammodels.Ref][]string{}
@@ -218,10 +241,6 @@ func (m *Manager) refresh() {
 	}
 	next := map[string]Status{}
 	for _, mod := range m.catalog {
-		if m.Packaged(mod.ID) {
-			next[mod.ID] = Status{OnDisk: true, Installed: true}
-			continue
-		}
 		var s Status
 		rev, _ := find(m.store.Hub, mod)
 		ref := mod.Ref(rev)
@@ -262,6 +281,9 @@ func (m *Manager) refresh() {
 // Download starts installing model id and the models it needs, unless
 // it is installed or downloading. Failures are the Status's Err.
 func (m *Manager) Download(id string) error {
+	if m.packageOnly {
+		return errPackageManaged
+	}
 	mod, ok := m.Lookup(id)
 	if !ok {
 		return fmt.Errorf("%w: %q", ErrUnknown, id)

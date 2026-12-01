@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && !snapvoxt_policytest
 
 package settings
 
@@ -8,3 +8,5 @@ const (
 )
 
 func migratePlatformTranscribe(*Settings) {}
+
+func normalizePlatform(*Settings) {}

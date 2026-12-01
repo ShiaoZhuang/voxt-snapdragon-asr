@@ -1,4 +1,6 @@
 {
+  "Press your dictation shortcut to start speaking. Press it again to finish. Outside this guide the result is inserted at the cursor.": "按听写快捷键开始说话，再按一次结束。在向导之外，结果会输入到光标处。",
+  "Try dictation": "试用听写",
   "%d model is already on this Mac": "已在这台 Mac 上找到 %d 个模型",
   "%d models are already on this Mac": "已在这台 Mac 上找到 %d 个模型",
   "%s has no shortcut yet. Use Start, or add one on its page.": "%s 还没有快捷键。可以点“开始”，或到它的页面添加一个。",

@@ -13,7 +13,7 @@ from zipfile import ZIP_DEFLATED, ZipFile
 from release_source import write_source
 
 ROOT = Path(__file__).resolve().parents[1]
-VERSION = "1.5.2"
+VERSION = "1.5.3"
 NAME = f"Snap-Voxt-{VERSION}-windows-arm64"
 DEPENDENCIES = json.loads((ROOT / "product/runtime-files.json").read_text())
 
@@ -68,9 +68,9 @@ def main():
     app = out / "app"
     app.mkdir(exist_ok=True, parents=True)
     shipped = ROOT.parent / "app"
-    runtime = args.runtime or (shipped if (ROOT / "source-files.json").is_file() else cache / (NAME + ".zip"))
+    runtime = args.runtime or (shipped if (ROOT / "source-files.json").is_file() else cache / "Snap-Voxt-1.5.2-runtime.zip")
     if not args.runtime and not runtime.exists() and not (ROOT / "source-files.json").is_file():
-        url = f"https://github.com/ShiaoZhuang/voxt-snapdragon-asr/releases/download/v{VERSION}/{NAME}.zip"
+        url = "https://github.com/ShiaoZhuang/voxt-snapdragon-asr/releases/download/v1.5.2/Snap-Voxt-1.5.2-windows-arm64.zip"
         part = runtime.with_suffix(".partial")
         cmd = ["curl.exe", "--ssl-revoke-best-effort"] if os.name == "nt" else ["curl"]
         subprocess.run(cmd + ["--fail", "--location", "--connect-timeout", "20", "--max-time", "300",

@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"github.com/sgl-project/sglang-omni/Voxt/internal/settings"
 	"io"
 	"net/http"
 	"slices"
@@ -23,6 +24,13 @@ var UserAgent = "Voxt"
 // the status is 2xx, else an *Error from the body. The key goes in the
 // Authorization header only.
 func (o *OpenAI) send(ctx context.Context, url string, body any, model string, timeout time.Duration) (*http.Response, error) {
+	if settings.ManagedTextServices {
+		root := settings.QGenieEndpoint()
+		if root == "" || root != o.preset.BaseURL || o.preset.ID != settings.QGenieID || o.tokens != nil ||
+			url != root+"/chat/completions" || body == nil {
+			return nil, newErr(CodeConfig, "provider", o.preset.ID, "field", "baseURL")
+		}
+	}
 	method, b := http.MethodGet, []byte(nil)
 	if body != nil {
 		var err error

@@ -56,8 +56,14 @@ func otherModel() string { return otherModelFor(i18n.CurrentTranslator()) }
 func otherModelFor(translator *i18n.Translator) string { return translator.T("Other model…") }
 
 func (a *app) openProviderDialog(kind local.Kind, id string) {
+	if settings.ManagedTextServices && (kind != local.LLM || id != settings.QGenieID || settings.QGenieEndpoint() == "") {
+		return
+	}
 	sv := lookupService(kind, id)
 	p, exists := a.setupOf(kind, id)
+	if settings.ManagedTextServices {
+		p.Endpoint = sv.endpoint
+	}
 	d := providerDialog{kind: kind, id: id, exists: exists, was: settings.Provider{}}
 	d.providerDialogLocalUI = providerDialogLocalUI{open: true, endpoint: p.Endpoint, appID: p.AppID, recognitionPrompt: p.RecognitionPrompt, gen: genFormOf(p.Generation)}
 	d.gen.api = apiFormatTitle(p.APIFormat)
@@ -80,7 +86,7 @@ func (a *app) openProviderDialog(kind local.Kind, id string) {
 // the preset's.
 func (a *app) listModels() {
 	d := &a.provDlg
-	if d.kind != local.LLM || !lookupService(d.kind, d.id).keyOptional {
+	if settings.ManagedTextServices || d.kind != local.LLM || !lookupService(d.kind, d.id).keyOptional {
 		return
 	}
 	p, acct := d.setup(), providers.Account(d.kind, d.id)
@@ -159,6 +165,9 @@ func (d *providerDialog) setup() settings.Provider {
 	}
 	if model != lookupService(d.kind, d.id).model {
 		p.Model = model
+	}
+	if settings.ManagedTextServices {
+		return p
 	}
 	switch d.kind {
 	case local.LLM:
@@ -252,6 +261,9 @@ func (a *app) saveProviderDialog() {
 			a.provDlg.saving = false
 			if err != nil {
 				a.provDlg.err, a.provDlg.errMore = i18n.T("Could not save the key in the Keychain."), err.Error()
+				if settings.ManagedTextServices {
+					a.provDlg.err = i18n.T("Could not save the key in Windows Credential Manager.")
+				}
 				return
 			}
 			switch {
@@ -281,6 +293,9 @@ func (a *app) saveProviderDialog() {
 // the features that used it go back to automatic.
 func (a *app) removeProvider() {
 	d := &a.provDlg
+	if settings.ManagedTextServices && (d.kind != local.LLM || d.id != settings.QGenieID) {
+		return
+	}
 	kind, id, kr := d.kind, d.id, a.keys
 	name, acct := lookupService(kind, id).name, providers.Account(kind, id)
 	d.saving = true
@@ -295,6 +310,9 @@ func (a *app) removeProvider() {
 			a.provDlg.saving = false
 			if err != nil {
 				a.provDlg.err, a.provDlg.errMore = i18n.T("Could not remove the key from the Keychain."), err.Error()
+				if settings.ManagedTextServices {
+					a.provDlg.err = i18n.T("Could not remove the key from Windows Credential Manager.")
+				}
 				return
 			}
 			a.keyMasks[acct] = ""

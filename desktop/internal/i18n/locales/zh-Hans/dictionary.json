@@ -1,4 +1,5 @@
 {
+  "Aliases are replaced on this device after recognition.": "语音识别结束后，会在本机将别名替换为对应的词条。",
   "%d term": "%d 个词条",
   "%d terms": "%d 个词条",
   "Add to the language model prompt": "加到语言模型的提示词里",

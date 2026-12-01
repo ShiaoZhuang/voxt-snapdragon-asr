@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/sgl-project/sglang-omni/Voxt/internal/i18n"
 	"github.com/sgl-project/sglang-omni/Voxt/internal/icons"
+	"runtime"
 )
 
 // aboutDetails is Settings → About's version, system and legal information.
@@ -19,6 +20,11 @@ func aboutDetails(c *ui.Context, state settingsAboutViewState) {
 			ui.Text(c, row.Value).Selectable()
 		}
 	})
+	if runtime.GOOS == "windows" {
+		caption(c, i18n.T("Snap-Voxt for Windows on Arm. Source code is in the ZIP’s src folder."))
+		caption(c, i18n.T("This distribution includes Voxt and third-party components. Their attributions and licences are included locally in app/NOTICE, app/LICENSE and app/licenses."))
+		return
+	}
 	// The legal notices: the copyright, the licence (Apache-2.0), the
 	// source, and NOTICE (where the code came from, third parties).
 	caption(c, i18n.T("Copyright © 2026 the SGLang-Omni Team."))
@@ -68,6 +74,9 @@ func aboutDiagnostics(c *ui.Context, state settingsAboutViewState, actions setti
 		})
 	}
 
+	if runtime.GOOS == "windows" {
+		return
+	}
 	sectionTitle(c, i18n.T("Report a problem"))
 	settingRow(c, "about-copy", i18n.T("Copy diagnostics"), i18n.T("Versions, the Mac, models, folders and self-check results. No text or audio."), func() {
 		if ui.Button(c.Key("about-copy"), i18n.T("Copy")).Clicked() {

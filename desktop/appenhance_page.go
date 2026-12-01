@@ -42,6 +42,9 @@ type appEnhancementLocalUI struct {
 }
 
 func appEnhancementPage(c *ui.Context, state *appEnhancementViewState, actions appEnhancementActions, local *appEnhancementLocalUI, pageWidth float32, iconSource appEnhancementIconSource) {
+	if offlineDesktop {
+		return
+	}
 	theme := c.Theme()
 	inline, shown := local.list.layout(pageWidth, px(theme, aeListW), px(theme, aeMainMinW))
 	widePageHeader(c, i18n.T("App enhancement"), func() {

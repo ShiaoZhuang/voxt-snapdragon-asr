@@ -38,6 +38,8 @@ type shortcutPresetPickerViewState struct {
 }
 
 type settingsShortcutsViewState struct {
+	WindowsBinding string `json:"windows_binding,omitempty"`
+
 	AccessibilityInstalled bool                           `json:"accessibility_installed"`
 	StrictShortcuts        bool                           `json:"strict_shortcuts"`
 	Preset                 shortcutPresetPickerViewState  `json:"preset"`
@@ -51,6 +53,9 @@ type settingsShortcutsStateInput struct {
 }
 
 func buildSettingsShortcutsViewState(translator *i18n.Translator, input settingsShortcutsStateInput) settingsShortcutsViewState {
+	if offlineDesktop {
+		return settingsShortcutsViewState{WindowsBinding: windowsBinding(input.Features.Transcribe.Hotkeys), AccessibilityInstalled: input.AccessibilityInstalled}
+	}
 	state := settingsShortcutsViewState{
 		AccessibilityInstalled: input.AccessibilityInstalled,
 		StrictShortcuts:        input.Features.StrictShortcuts,

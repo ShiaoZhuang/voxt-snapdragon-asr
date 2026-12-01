@@ -37,6 +37,15 @@ func NewServices(base local.Services, name func(local.Kind, settings.Provider) s
 // SetReady sets the setups of kind that can be used (Ready, SpeechReady).
 func (s *Services) SetReady(kind local.Kind, list []settings.Provider) {
 	s.mu.Lock()
+	if settings.ManagedTextServices {
+		filtered := []settings.Provider{}
+		for _, p := range list {
+			if kind == local.LLM && p.ID == settings.QGenieID && p.Endpoint != "" && p.Endpoint == settings.QGenieEndpoint() {
+				filtered = append(filtered, p)
+			}
+		}
+		list = filtered
+	}
 	s.ready[kind] = list
 	s.mu.Unlock()
 }
@@ -58,7 +67,11 @@ func (s *Services) Installed(kind local.Kind) []local.Model {
 	defer s.mu.Unlock()
 	for _, p := range s.ready[kind] {
 		speech, _ := LookupSpeech(p.ID)
-		out = append(out, local.Model{Kind: kind, ID: p.ID, Name: s.name(kind, p), Stream: kind == local.ASR && speech.Streams(SpeechModel(p))})
+		model := local.Model{Kind: kind, ID: p.ID, Name: s.name(kind, p), Stream: kind == local.ASR && speech.Streams(SpeechModel(p))}
+		if settings.ManagedTextServices && kind == local.LLM {
+			model.Features = []string{"translate", "rewrite", "meeting"}
+		}
+		out = append(out, model)
 	}
 	return out
 }
@@ -73,6 +86,9 @@ func (s *Services) ASR(ctx context.Context, id string) (asr.Provider, local.Mode
 }
 
 func (s *Services) LLM(ctx context.Context, id string) (local.Chat, local.Model, error) {
+	if settings.ManagedTextServices && id != settings.QGenieID {
+		return nil, local.Model{}, local.NotInstalledError(local.LLM, id)
+	}
 	m, ok := local.Choose(s.Installed(local.LLM), id)
 	if p, remote := s.remote(local.LLM, m.ID); ok && remote {
 		c, err := s.openLLM(ctx, p)

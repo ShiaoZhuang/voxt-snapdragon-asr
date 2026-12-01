@@ -39,6 +39,9 @@ var readSysInfo = func() sysInfo {
 		}
 		s.Chip = run("/usr/sbin/sysctl", "-n", "machdep.cpu.brand_string")
 		s.Memory, _ = strconv.ParseInt(run("/usr/sbin/sysctl", "-n", "hw.memsize"), 10, 64)
+	case "windows":
+		s.OS = "Windows on Arm"
+		s.Chip = runtime.GOARCH
 	case "linux":
 		s.OS = "Linux"
 		if f, err := os.Open("/etc/os-release"); err == nil {

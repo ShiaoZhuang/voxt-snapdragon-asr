@@ -6,6 +6,7 @@ package main
 // a model of it is installed).
 
 import (
+	"runtime"
 	"slices"
 	"strings"
 
@@ -60,6 +61,10 @@ func modelChecksFor(translator *i18n.Translator, in modelCheckInput, add func(id
 	case err != nil:
 		add("speech", title, "fail", missing)
 	case len(in.asr) == 0:
+		if runtime.GOOS == "windows" {
+			add("speech", title, "warn", translator.T("Open the launcher to prepare the local speech model."))
+			break
+		}
 		add("speech", title, "warn", translator.T("No model installed. Download one in Settings → Speech models."))
 	default:
 		add("speech", title, "pass", strings.Join(in.asr, ", "))
@@ -67,6 +72,10 @@ func modelChecksFor(translator *i18n.Translator, in modelCheckInput, add func(id
 	title = translator.T("Language models")
 	switch {
 	case len(in.llm) == 0:
+		if runtime.GOOS == "windows" {
+			add("language", title, "info", translator.T("Optional for text processing. Local dictation is ready without a language service."))
+			break
+		}
 		add("language", title, "warn", translator.T("No model set up, so Transcribe types the text as recognised."))
 	default:
 		add("language", title, "pass", strings.Join(in.llm, ", "))

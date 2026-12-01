@@ -181,14 +181,19 @@ func (a *app) withRemote(base local.Services) local.Services {
 	a.remote = providers.NewServices(base, setupName, a.openRemote, a.openSpeech)
 	a.readUnreadKeys()
 	a.syncRemote()
-	a.chatgpt = a.newChatGPTSession() // remote_chatgpt.go
-	a.loadProxyPassword()             // models_proxy_auth.go
+	if !settings.ManagedTextServices {
+		a.chatgpt = a.newChatGPTSession()
+		a.loadProxyPassword()
+	} // models_proxy_auth.go
 	return a.remote
 }
 
 // openRemote opens a language model setup for a session (off the main
 // thread): its key from the Keychain, then its client.
 func (a *app) openRemote(_ context.Context, p settings.Provider) (local.Chat, error) {
+	if settings.ManagedTextServices && (p.ID != settings.QGenieID || p.Endpoint == "" || p.Endpoint != settings.QGenieEndpoint()) {
+		return nil, local.NotInstalledError(local.LLM, p.ID)
+	}
 	if p.ID == providers.ChatGPT {
 		return providers.OpenSignedIn(p, providers.ChatGPTTokens(a.chatgpt), a.remoteHTTP.Load())
 	}
@@ -215,7 +220,9 @@ func (a *app) syncRemote() {
 	if a.remote == nil {
 		return
 	}
-	a.remoteHTTP.Store(unboundedHeaders(a.networkFor(a.prefs).Client))
+	if !settings.ManagedTextServices {
+		a.remoteHTTP.Store(unboundedHeaders(a.networkFor(a.prefs).Client))
+	}
 	a.remote.SetReady(local.LLM, providers.Ready(a.prefs, func(id string) bool { return a.hasKey(local.LLM, id) }))
 	a.remote.SetReady(local.ASR, providers.SpeechReady(a.prefs, func(id string) bool { return a.hasKey(local.ASR, id) }))
 	a.checkModels() // shell_notices.go: a ready remote model is a model
@@ -246,6 +253,9 @@ func (a *app) readUnreadKeys() {
 	var accounts []string
 	unread := func(kind local.Kind, list []settings.Provider) {
 		for _, p := range list {
+			if settings.ManagedTextServices && (kind != local.LLM || p.ID != settings.QGenieID || p.Endpoint == "" || p.Endpoint != settings.QGenieEndpoint()) {
+				continue
+			}
 			if _, read := a.keyMasks[providers.Account(kind, p.ID)]; !read {
 				accounts = append(accounts, providers.Account(kind, p.ID))
 			}
@@ -351,6 +361,9 @@ func maskKey(v string) string {
 // goroutine's), then shows it on its card and, when it is open, in the
 // dialog.
 func (a *app) testProvider(kind local.Kind, p settings.Provider, key func() (string, error)) {
+	if settings.ManagedTextServices && (kind != local.LLM || p.ID != settings.QGenieID || p.Endpoint == "" || p.Endpoint != settings.QGenieEndpoint()) {
+		return
+	}
 	acct := providers.Account(kind, p.ID)
 	a.provTests[acct] = providerTest{running: true}
 	dialog := func() bool { return a.provDlg.open && providers.Account(a.provDlg.kind, a.provDlg.id) == acct }

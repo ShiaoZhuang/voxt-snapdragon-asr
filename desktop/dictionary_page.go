@@ -61,7 +61,7 @@ func dictionaryPage(c *ui.Context, state *dictionaryViewState, actions dictionar
 		if ui.Switch(c.Key("dict-on"), &on).Label(i18n.T("Use the dictionary")).Tooltip(i18n.T("Use the dictionary")).Changed() {
 			actions.setDictionaryEnabled(on)
 		}
-		if ui.Button(c.Key("dict-scan"), i18n.T("Scan history…")).Disabled(!state.CanScan).Clicked() {
+		if !offlineDesktop && ui.Button(c.Key("dict-scan"), i18n.T("Scan history…")).Disabled(!state.CanScan).Clicked() {
 			actions.openDictionaryScan()
 		}
 		moreMenu(c.Key("dict-more"), "", func(menu *ui.Menu) {
@@ -83,12 +83,14 @@ func dictionaryPage(c *ui.Context, state *dictionaryViewState, actions dictionar
 		}
 	})
 	pageBody(c).Children(func() {
+		if !offlineDesktop {
 		ui.Row(c).Padding(px(t, sp1), px(t, sp6), 0).Shrink(0).Children(func() {
 			segmentedFit(c.Key("dict-tab"), &local.tab, i18n.T("Terms"), i18n.T("Personal dictionary")).Label(i18n.T("Dictionary view"))
 		})
 		if local.tab == dictNotesTab {
 			dictionaryNotesView(c, &state.Notes, actions, local)
 			return
+		}
 		}
 		hits := findHits(state.ListFor, len(state.Terms), func(index int) []string { return termTexts(state.Terms[index]) })
 		if local.find.advance(hits[len(state.Terms)]) {
@@ -102,9 +104,11 @@ func dictionaryPage(c *ui.Context, state *dictionaryViewState, actions dictionar
 					actions.searchDictionary(local.query)
 				}
 				local.find.count(c, state.ListFor, hits[len(state.Terms)])
-				dictSwitches(c, state, actions)
+				if !offlineDesktop {
+					dictSwitches(c, state, actions)
+				}
 			})
-			if !state.CanScan {
+			if !offlineDesktop && !state.CanScan {
 				ui.Row(c).Gap(px(t, sp1)).AlignItems(ui.Center).Children(func() {
 					caption(c, i18n.T("Choose a language model for Transcribe first")).SingleLine().MinWidth(0).Shrink(1)
 					if ghostButton(c.Key("dict-scan-model"), i18n.T("Open Transcribe")).Clicked() {
@@ -112,7 +116,11 @@ func dictionaryPage(c *ui.Context, state *dictionaryViewState, actions dictionar
 					}
 				})
 			}
-			dictGuide(c, state, local)
+			if offlineDesktop {
+				caption(c, i18n.T("Aliases are replaced on this device after recognition."))
+			} else {
+				dictGuide(c, state, local)
+			}
 			if !state.Enabled {
 				notice(c, "dict-off", noticeInfo, i18n.T("The dictionary is off, so its terms are not used."), "", nil, nil)
 			}
@@ -124,7 +132,9 @@ func dictionaryPage(c *ui.Context, state *dictionaryViewState, actions dictionar
 				}, nil)
 			}
 		})
-		suggestionsSection(c, state, actions, local)
+		if !offlineDesktop {
+			suggestionsSection(c, state, actions, local)
+		}
 		current, currentAt := rowOf(hits, local.find.cur)
 		ui.Column(c).Grow(1).MinHeight(0).Children(func() {
 			switch {
@@ -144,7 +154,9 @@ func dictionaryPage(c *ui.Context, state *dictionaryViewState, actions dictionar
 		})
 	})
 	termDialog(c, actions, local)
-	scanDialog(c, &state.Scan, actions, local)
+	if !offlineDesktop {
+		scanDialog(c, &state.Scan, actions, local)
+	}
 	dictionaryProfileDialogs(c, state, actions, local)
 }
 

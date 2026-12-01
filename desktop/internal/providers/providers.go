@@ -31,11 +31,20 @@ import (
 
 // Account is the Keychain account of a setup's key (internal/secrets):
 // "llm.<id>", "asr.<id>". The two lists share ids ("openai").
-func Account(kind local.Kind, id string) string { return string(kind) + "." + id }
+func Account(kind local.Kind, id string) string {
+	if settings.ManagedTextServices && kind == local.LLM && id == settings.QGenieID {
+		return settings.QGenieAccount()
+	}
+	return string(kind) + "." + id
+}
 
 // Setup is the user's setup of service id, and whether there is one.
 func Setup(s settings.Settings, id string) (settings.Provider, bool) {
-	return setupIn(s.Providers.LLM, id)
+	p, exists := setupIn(s.Providers.LLM, id)
+	if settings.ManagedTextServices && (id != settings.QGenieID || p.Endpoint == "" || p.Endpoint != settings.QGenieEndpoint()) {
+		return settings.Provider{ID: id}, false
+	}
+	return p, exists
 }
 
 func setupIn(list []settings.Provider, id string) (settings.Provider, bool) {
@@ -206,7 +215,7 @@ func Test(ctx context.Context, p settings.Provider, key string, client *http.Cli
 	b, err := NewLLM(p, key, client)
 	if err == nil {
 		res.Latency, err = llm.Probe(ctx, b)
-		if llm.Code(err) == llm.CodeModelNotFound {
+		if !settings.ManagedTextServices && llm.Code(err) == llm.CodeModelNotFound {
 			res.Models, _ = b.Models(ctx)
 		}
 	}

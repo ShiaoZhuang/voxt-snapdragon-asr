@@ -10,6 +10,7 @@ package session
 // snapshot carries it for the overlay's label.
 
 import (
+	"github.com/sgl-project/sglang-omni/Voxt/internal/settings"
 	"context"
 	"strings"
 	"sync"
@@ -57,7 +58,7 @@ func (r *run) startScene() {
 	cfg := r.m.cfg.Scene
 	target := r.req.Target
 	global := appctx.Match{Source: appctx.SourceGlobal, App: target}
-	if cfg == nil || cfg.Rules == nil || r.req.Try || target.BundleID == "" || (r.m.cfg.Self != 0 && target.PID == r.m.cfg.Self) {
+	if settings.OfflineDesktop || cfg == nil || cfg.Rules == nil || r.req.Try || target.BundleID == "" || (r.m.cfg.Self != 0 && target.PID == r.m.cfg.Self) {
 		r.setScene(global, false)
 		return
 	}

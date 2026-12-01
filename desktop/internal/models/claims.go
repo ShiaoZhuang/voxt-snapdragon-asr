@@ -21,8 +21,8 @@ import (
 // apps…"), what it frees. It reads the family's files: off the main
 // thread.
 func (m *Manager) Decide(id string) (fammodels.Decision, error) {
-	if m.Packaged(id) {
-		return fammodels.Decision{}, fmt.Errorf("%s is managed by the Snapdragon package", id)
+	if m.packageOnly {
+		return fammodels.Decision{}, errPackageManaged
 	}
 	mod, ok := m.Lookup(id)
 	if !ok {
@@ -39,8 +39,8 @@ func (m *Manager) Decide(id string) (fammodels.Decision, error) {
 // with a *fammodels.BusyError. It blocks on the disk: off the main
 // thread.
 func (m *Manager) Delete(ctx context.Context, id string, scope fammodels.Scope) ([]fammodels.Result, error) {
-	if m.Packaged(id) {
-		return nil, fmt.Errorf("%s is managed by the Snapdragon package", id)
+	if m.packageOnly {
+		return nil, errPackageManaged
 	}
 	mod, ok := m.Lookup(id)
 	if !ok {
@@ -73,6 +73,10 @@ func (m *Manager) Use(ctx context.Context, ids ...string) error {
 // models are VoxtNew's when the user uses them (the setup guide's reuse
 // card). Disk only, no network; idempotent.
 func (m *Manager) Migrate(ctx context.Context) error {
+	if m.packageOnly {
+		return nil
+	}
+
 	var ids []string
 	for _, mod := range m.catalog {
 		if s := m.Status(mod.ID); !mod.Borrowed && !mod.Retired && len(s.Users) == 0 {
@@ -92,6 +96,10 @@ func (m *Manager) Migrate(ctx context.Context) error {
 // Voxt no longer uses. It returns how many models it brought and their
 // bytes.
 func (m *Manager) Import(ctx context.Context, backup bool) (n int, bytes int64, err error) {
+	if m.packageOnly {
+		return 0, 0, nil
+	}
+
 	from := fammodels.LegacyHubs(m.store.Hub)
 	if def := fammodels.DefaultHubIn(m.store.Family); !fammodels.SameHub(def, m.store.Hub) {
 		from = append([]string{def}, from...) // 2.0.0's library (HubIn)
@@ -136,6 +144,10 @@ func (m *Manager) wanted() []fammodels.Claim {
 // stay with this library and the error names the models; what was
 // brought stays in hub.
 func (m *Manager) MoveTo(ctx context.Context, hub string, backup bool, commit func() error) error {
+	if m.packageOnly {
+		return errPackageManaged
+	}
+
 	from := m.store.Hub
 	srcs, want := m.others(hub, []string{from}, nil)
 	want = append(want, slices.DeleteFunc(m.wanted(), func(w fammodels.Claim) bool { return fammodels.Check(from, w).State != fammodels.Installed })...)
@@ -177,6 +189,10 @@ func (m *Manager) MoveTo(ctx context.Context, hub string, backup bool, commit fu
 // When a model could not be brought (busy, an error), commit is not
 // called: the next start tries again.
 func (m *Manager) Gather(ctx context.Context, backup bool, keep func(root string) bool, commit func() error) error {
+	if m.packageOnly {
+		return errPackageManaged
+	}
+
 	hub := m.store.Hub
 	if err := fammodels.EnsureHub(m.store.Family, hub); err != nil {
 		return err
@@ -248,6 +264,10 @@ func forgetImported(d family.Dir, bundleID, hub string) error {
 }
 
 func (m *Manager) claim(ctx context.Context, origin string, ids []string) error {
+	if m.packageOnly {
+		return nil
+	}
+
 	var claims []fammodels.Claim
 	for _, id := range ids {
 		mod, ok := m.Lookup(id)
@@ -287,6 +307,10 @@ type Found struct {
 // Survey lists which of ids are on disk, and which other apps claim them
 // (family spec §7.10.1). Off the main thread.
 func (m *Manager) Survey(ids ...string) []Found {
+	if m.packageOnly {
+		return nil
+	}
+
 	var want []fammodels.Claim
 	byRef := map[fammodels.Ref]string{}
 	for _, id := range ids {
@@ -313,7 +337,12 @@ func (m *Manager) Survey(ids ...string) []Found {
 
 // Usage is the disk space of VoxtNew's claimed models: only VoxtNew's,
 // and shared with other ActNow apps (blobs counted once).
-func (m *Manager) Usage() (fammodels.Usage, error) { return m.store.Usage() }
+func (m *Manager) Usage() (fammodels.Usage, error) {
+	if m.packageOnly {
+		return fammodels.Usage{}, nil
+	}
+	return m.store.Usage()
+}
 
 // Busy reports a delete's or a claim's failure because another app holds
 // the model's lock (it downloads the model): its bundle id.

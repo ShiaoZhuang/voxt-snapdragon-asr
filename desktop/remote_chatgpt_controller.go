@@ -76,7 +76,7 @@ func maskFor(account, value string) string {
 
 // signInChatGPT runs the browser sign-in in the background.
 func (a *app) signInChatGPT() {
-	if a.chatLogin.running {
+	if settings.ManagedTextServices || a.chatLogin.running {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
@@ -155,6 +155,9 @@ func chatgptLoginTextFor(translator *i18n.Translator, err error) (msg, more stri
 
 // signOutChatGPT deletes the sign-in from this Mac; the setup stays.
 func (a *app) signOutChatGPT() {
+	if settings.ManagedTextServices {
+		return
+	}
 	sess := a.chatgpt
 	a.async(func() {
 		err := sess.SignOut()

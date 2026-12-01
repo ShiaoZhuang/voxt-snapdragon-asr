@@ -131,6 +131,14 @@ type streamEnd struct {
 }
 
 func (r *run) logf(level, format string, args ...any) {
+	if settings.OfflineDesktop {
+		// A provider or helper error can echo input or generated text.
+		for i, arg := range args {
+			if _, ok := arg.(error); ok {
+				args[i] = fmt.Sprintf("%T", arg)
+			}
+		}
+	}
 	r.m.cfg.Log(level, "session "+r.id+": "+fmt.Sprintf(format, args...))
 }
 
@@ -262,6 +270,9 @@ func (r *run) resolve(speech bool) {
 	r.svcDone = done
 	go func() {
 		svc, err := cfg.Resolve(r.ctx, r.req.Kind, r.settings, speech)
+		if settings.OfflineDesktop && r.req.Kind == store.KindTranscribe {
+			svc.LLM, svc.Fallback = nil, nil
+		}
 		var terms []store.Term
 		if err == nil && r.settings.Dictionary.Enabled && cfg.Glossary != nil {
 			terms, _ = cfg.Glossary(r.ctx)
@@ -312,7 +323,9 @@ func (r *run) finish(st State, problem *Problem, result string, o finishOpts) {
 		if dres.Err != nil {
 			r.logf("warning", "insert: %v", dres.Err)
 		}
-		r.logf("info", "delivery: %s", dres.Diag())
+		if !settings.OfflineDesktop {
+			r.logf("info", "delivery: %s", dres.Diag())
+		}
 		switch {
 		case dres.Reason == deliver.ReasonUnconfirmed || dres.Reason == deliver.ReasonSecureInput:
 			r.logf("warning", "pasted into %s, but the text did not show there (%s): the card shows it, the clipboard holds it", dres.To.BundleID, dres.Reason)
@@ -511,7 +524,7 @@ func (r *run) inHistory(status store.Status) bool {
 // user cancelled (for a while: Config.AudioRetention), so Retry can
 // recover it.
 func (r *run) keepsRecording(status store.Status) bool {
-	if !r.inHistory(status) || r.req.Text != nil || len(r.pcm.bytes()) == 0 {
+	if settings.OfflineDesktop || !r.inHistory(status) || r.req.Text != nil || len(r.pcm.bytes()) == 0 {
 		return false
 	}
 	return r.settings.Privacy.KeepAudio || r.recognitionFailed || r.cancelled.Load()

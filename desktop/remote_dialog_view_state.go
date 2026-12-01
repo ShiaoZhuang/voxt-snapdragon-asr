@@ -5,6 +5,7 @@ package main
 // so JSON fixtures can seed the same local widget state as production.
 
 import (
+	"github.com/sgl-project/sglang-omni/Voxt/internal/settings"
 	"slices"
 	"strconv"
 
@@ -175,7 +176,9 @@ func buildRemoteDialogViewState(translator *i18n.Translator, input remoteDialogS
 			Error: input.ChatLogin.err, ErrorMore: input.ChatLogin.more, Code: input.ChatLogin.code}
 	} else {
 		keyInfo := translator.T("Saved in this Mac's Keychain.")
-		if sv.keyOptional {
+		if settings.ManagedTextServices {
+			keyInfo = translator.T("Saved in Windows Credential Manager for this QGenie address.")
+		} else if sv.keyOptional {
 			keyInfo = translator.T("Optional for a server on this Mac. Saved in this Mac's Keychain.")
 		}
 		placeholder := translator.T("Paste the key")
@@ -209,6 +212,12 @@ func buildRemoteDialogViewState(translator *i18n.Translator, input remoteDialogS
 			placeholder = "https://…/v1"
 		}
 		state.Endpoint = &remoteEndpointViewState{Info: endpointInfo, Placeholder: placeholder}
+	}
+	if settings.ManagedTextServices {
+		state.Endpoint = nil
+		state.Subtitle = translator.T("Company text service")
+		state.What = translator.T("Selected features send text to %s.", sv.endpoint)
+		return state
 	}
 	if d.kind == local.LLM && !sv.signIn {
 		generation := buildRemoteGenerationViewState(translator, d.gen, input.Capabilities)

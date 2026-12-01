@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"github.com/sgl-project/sglang-omni/Voxt/internal/settings"
 	"io"
 	"net/http"
 	"strings"
@@ -31,6 +32,11 @@ type OpenAI struct {
 func NewOpenAI(p Preset, key string, client *http.Client) *OpenAI {
 	if client == nil {
 		client = http.DefaultClient
+	}
+	if settings.ManagedTextServices {
+		restricted := *client
+		restricted.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+		client = &restricted
 	}
 	return &OpenAI{preset: p, key: strings.TrimSpace(key), client: client}
 }
@@ -143,6 +149,9 @@ func (o *OpenAI) body(req Request, model string, stream, streamUsage, extra bool
 // Chat makes one attempt. It streams when the request does (OnDelta) or
 // bounds its progress (FirstTokenTimeout, StallTimeout).
 func (o *OpenAI) Chat(ctx context.Context, req Request) (Response, error) {
+	if settings.ManagedTextServices && len(req.Images) != 0 {
+		return Response{}, newErr(CodeConfig, "provider", o.preset.ID, "field", "images")
+	}
 	out, err := o.chat(ctx, req)
 	return out, o.scrub(err)
 }

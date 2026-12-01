@@ -40,6 +40,9 @@ func SpeechHints(s settings.Settings, terms []store.Term) []string {
 // speech context on the Speech models page, then the active remote
 // service's recognition prompt template when the session uses one.
 func (r *run) speechContext() string {
+	if settings.OfflineDesktop {
+		return ""
+	}
 	global := strings.TrimSpace(r.settings.Dictionary.SpeechContext)
 	tpl := r.remoteRecognitionPrompt()
 	main := MainLanguage(r.settings, r.m.cfg.Locale())

@@ -161,18 +161,16 @@ func (m Model) Size() int64 {
 
 // Catalog is every model, the recommended first of each kind.
 func Catalog() []Model {
-	out := make([]Model, len(catalog))
-	copy(out, catalog)
-	return out
+	return slices.Clone(productCatalog())
 }
 
 // All is every model in Catalog's order, without Catalog's copy: for
 // read-only loops that run every frame.
-func All() iter.Seq[Model] { return slices.Values(catalog) }
+func All() iter.Seq[Model] { return slices.Values(productCatalog()) }
 
 // Lookup is the model of id.
 func Lookup(id string) (Model, bool) {
-	for _, m := range catalog {
+	for _, m := range productCatalog() {
 		if m.ID == id {
 			return m, true
 		}

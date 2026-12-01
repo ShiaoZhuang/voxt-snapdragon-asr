@@ -23,6 +23,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/sgl-project/sglang-omni/Voxt/internal/settings"
 	"slices"
 	"strings"
 
@@ -123,6 +124,9 @@ func Choose(list []Model, want string) (Model, bool) {
 		}
 	}
 	if len(list) > 0 {
+		if settings.ManagedTextServices && list[0].Kind == LLM {
+			return Model{}, false
+		}
 		return list[0], true
 	}
 	return Model{}, false

@@ -25,6 +25,13 @@ type keyRow struct {
 func featureShortcuts(c *ui.Context, feature string, state *featureShortcutsViewState, actions featureActions, local *featureUI) {
 	t := c.Theme()
 	prefix := state.Prefix
+	if offlineDesktop {
+		if feature == "transcribe" {
+			windowsDictationShortcut(c, state.WindowsBinding, state.HotkeysInstalled, actions.setWindowsDictationShortcut)
+			trEndWordRow(c, state.EndWord, actions, &local.endWord)
+		}
+		return
+	}
 	if sectionTitleAdd(c, prefix+"-key-add", i18n.T("Shortcuts"), "", i18n.T("Add a shortcut")) {
 		actions.addFeatureShortcut(feature)
 	}
@@ -318,4 +325,26 @@ func warnLine(c *ui.Context, text string) {
 		ui.Icon(c, icons.DangerTriangle.Linear).Size(px(t, 14), px(t, 14)).TextColor(colors.Warning).Shrink(0).Margin(px(t, 1), 0, 0, 0)
 		ui.Text(c, text).FontSize(px(t, fsCaption)).TextColor(colors.Warning).Grow(1).MinWidth(0)
 	})
+}
+
+func windowsDictationShortcut(c *ui.Context, keys string, installed bool, save func(string)) {
+	selection := i18n.T("None")
+	switch keys {
+	case "CapsLock":
+		selection = "Caps Lock"
+	case "Control+Option+Space":
+		selection = "Ctrl+Alt+Space"
+	}
+	settingRow(c, "windows-dictation-key", i18n.T("Dictation shortcut"), i18n.T("Press once to record and again to insert the text."), func() {
+		if ui.Select(c.Key("windows-key-picker"), &selection, []string{"Caps Lock", "Ctrl+Alt+Space"}).Label(i18n.T("Dictation shortcut")).Changed() {
+			if selection == "Caps Lock" {
+				save("CapsLock")
+			} else {
+				save("Control+Option+Space")
+			}
+		}
+	})
+	if !installed {
+		caption(c, i18n.T("The shortcut is unavailable. Select another shortcut or start dictation from the app."))
+	}
 }

@@ -26,6 +26,10 @@ type settingsShortcutsLocalUI struct {
 func shortcutsSettings(c *ui.Context, state settingsShortcutsViewState, actions settingsShortcutsActions, local *settingsShortcutsLocalUI) {
 	t := c.Theme()
 	k := tok(t)
+	if offlineDesktop {
+		windowsDictationShortcut(c, state.WindowsBinding, state.AccessibilityInstalled, actions.setWindowsDictationShortcut)
+		return
+	}
 	caption(c, i18n.T("Click a shortcut to change it on its feature's page."))
 	if !state.AccessibilityInstalled {
 		notice(c, "sc-no-tap", noticeWarn,

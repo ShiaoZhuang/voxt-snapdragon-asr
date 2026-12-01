@@ -48,6 +48,9 @@ func modelsUsedBy(translator *i18n.Translator, prefs settings.Settings, installe
 
 // modelSizeTextFor returns a model's size, or how much of it came.
 func modelSizeTextFor(translator *i18n.Translator, m models.Model, status models.Status) string {
+	if offlineDesktop && m.ID == models.ASRAccurate && !status.Installed {
+		return translator.T("Model files are missing. Open the Snap-Voxt launcher to restore them.")
+	}
 	size := uitext.HumanBytes(m.Size())
 	switch {
 	case status.Downloading:

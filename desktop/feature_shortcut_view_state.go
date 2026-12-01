@@ -36,6 +36,8 @@ type featureKeyRowViewState struct {
 }
 
 type featureShortcutsViewState struct {
+	WindowsBinding string `json:"windows_binding,omitempty"`
+
 	Prefix            string                        `json:"prefix"`
 	HotkeysInstalled  bool                          `json:"hotkeys_installed"`
 	HelperRecordsKeys bool                          `json:"helper_records_keys"`
@@ -68,6 +70,13 @@ func buildFeatureShortcutsViewState(translator *i18n.Translator, input featureSh
 	state := featureShortcutsViewState{
 		Prefix: uitext.FeaturePrefix(feature), HotkeysInstalled: input.HotkeysInstalled,
 		HelperRecordsKeys: input.HelperRecordsKeys, RewriteHint: feature == hotkey.Rewrite,
+	}
+	if offlineDesktop {
+		if feature == hotkey.Transcribe {
+			state.WindowsBinding = windowsBinding(input.Settings.Features.Transcribe.Hotkeys)
+			state.EndWord = input.EndWord
+		}
+		return state
 	}
 	local := input.Local
 	if local == nil {

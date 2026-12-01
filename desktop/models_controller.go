@@ -147,7 +147,7 @@ func chooseFeatureModel(prefs settings.Settings, installed []local.Model, kind l
 	if kind != local.LLM || !ok || want == "" || selected.ID == want {
 		return selected, ok
 	}
-	if kind == local.LLM && feature == hotkey.Translate {
+	if !settings.ManagedTextServices && kind == local.LLM && feature == hotkey.Translate {
 		fallback := strings.TrimSpace(prefs.Features.Translate.Fallback)
 		selected, ok = local.Choose(ready, fallback)
 		if fallback != "" && ok && selected.ID == fallback {

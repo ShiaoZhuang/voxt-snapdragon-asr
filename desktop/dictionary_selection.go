@@ -114,7 +114,7 @@ func (a *app) pressDuringSelection(e proto.HotkeyEventParams) bool {
 // transcribeOrAddSelection starts the transcribe session req, unless the
 // app in front has a few words selected: they go to the dictionary.
 func (a *app) transcribeOrAddSelection(req session.StartRequest) {
-	if !a.prefs.Dictionary.Enabled || selectionSkipped[req.Target.BundleID] {
+	if offlineDesktop || !a.prefs.Dictionary.Enabled || selectionSkipped[req.Target.BundleID] {
 		a.startSession(req)
 		return
 	}

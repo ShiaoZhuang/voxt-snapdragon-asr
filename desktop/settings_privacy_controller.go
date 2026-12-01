@@ -18,7 +18,7 @@ func (a *app) privacySettingsModel(now time.Time) settingsPrivacyViewState {
 
 func (a *app) setSendWindow(on bool) {
 	a.updateSettings(func(current *settings.Settings) { current.Privacy.SendWindow = on })
-	if on {
+	if on && !offlineDesktop {
 		a.askScreenRecording()
 	}
 }

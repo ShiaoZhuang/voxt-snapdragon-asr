@@ -28,7 +28,15 @@ func historySettingsDialog(c *ui.Context, state *historySettingsViewState, actio
 		return
 	}
 	dialogFrame(c, "hist-set", &local.open, i18n.T("History settings"), "", 560, func() {
-		histRecordingsSection(c, state, actions, local)
+		if offlineDesktop {
+			caption(c, i18n.T("Dictation history contains text only. You can turn it on or off in Privacy."))
+			histExportTextRow(c, state, actions, local)
+			if state.Busy {
+				histWorkRow(c, state, actions)
+			}
+		} else {
+			histRecordingsSection(c, state, actions, local)
+		}
 		histCleanupSection(c, state, actions, local)
 	}, func() {
 		ui.Spacer(c)

@@ -8,6 +8,7 @@ package main
 // on their pages (Transcribe, Translate, Rewrite…).
 
 import (
+	"runtime"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -264,7 +265,9 @@ func settingsSection(c *ui.Context, r *ui.Route, state settingsDialogViewState, 
 			storageSettings(c, *state.Storage, actions, local.Storage)
 		case "about":
 			aboutDetails(c, *state.About)
-			updateSettingsSection(c, *state.Updates, actions, local.Updates)
+			if runtime.GOOS != "windows" {
+				updateSettingsSection(c, *state.Updates, actions, local.Updates)
+			}
 			aboutDiagnostics(c, *state.About, actions)
 		}
 		return
@@ -276,6 +279,12 @@ func settingsSection(c *ui.Context, r *ui.Route, state settingsDialogViewState, 
 // over Settings (shell_controller.go).
 func modelsSettingsSection(c *ui.Context, state *settingsModelsViewState, actions settingsDialogActions, local *modelsLocalUI) {
 	onboardingBackBar(c, state.BackBar, actions)
+	if offlineDesktop {
+		sectionTitle(c, i18n.T("Local speech model"))
+		modelCards(c, state.Models.ASR, actions)
+		speechContextSection(c, state.Models.SpeechContext, actions, &local.speechContext)
+		return
+	}
 	ui.Row(c).Justify(ui.End).Children(func() {
 		if ghostButton(c.Key("models-network"), i18n.T("Network…")).Tooltip(i18n.T("How model downloads reach Hugging Face")).Clicked() {
 			actions.openNetwork()

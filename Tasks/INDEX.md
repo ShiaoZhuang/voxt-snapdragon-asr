@@ -1,16 +1,17 @@
 # 晓龙 ASR 任务索引
-Last updated: 2026-11-30 23:51:14 US/Pacific
+Last updated: 2026-12-01 01:06:18 US/Pacific
 
 ## 项目与文档
 Voxt Windows ARM64 本地听写。[项目计划](../PLAN.md) · [跟踪协议](README.md)
 ## Active Tasks
-- [Voxt 骁龙本地 ASR](TASK-20261121-voxt-snapdragon-asr.md) — in-progress，Snap-Voxt 1.5.2 完整 Voxt 桌面与源码同包，已通过构建和回放，待骁龙本试录。
+- [Voxt 骁龙本地 ASR](TASK-20261121-voxt-snapdragon-asr.md) — in-progress，v1.5.3 完整 Windows 桌面候选进入验收，现行发布为 v1.5.2。
 ## Source Checkpoint
-- 正式产品：main（v1.5.2），前一主线提交 3d9b71ff9bd665c28282f5c445ca1a7e6ced246b。
+- 正式版产品：v1.5.3 完整 Windows 桌面候选进入验收，现行发布为 v1.5.2。 本地 main @ 5e0af14354d29a1e90279001951327962be4350b。
 - sglang-omni：feat/dflash-profile-benchmark @ 6efb1212b6e1196ed1140040d9e4e3069f6cb0a8，Capture.swift 有已有修改。
 ## Latest checkpoint
-[HANDOFF-20261130-235114-voxt-snapdragon-asr.md](HANDOFF-20261130-235114-voxt-snapdragon-asr.md)
+[HANDOFF-20261201-010618-voxt-portable-release.md](HANDOFF-20261201-010618-voxt-portable-release.md)
 ## Handoff Registry
+- [HANDOFF-20261201-010618-voxt-portable-release.md](HANDOFF-20261201-010618-voxt-portable-release.md) → [Voxt 骁龙本地 ASR](TASK-20261121-voxt-snapdragon-asr.md)
 - [HANDOFF-20261130-235114-voxt-snapdragon-asr.md](HANDOFF-20261130-235114-voxt-snapdragon-asr.md) → [Voxt 骁龙本地 ASR](TASK-20261121-voxt-snapdragon-asr.md)
 - [HANDOFF-20261130-231628-voxt-snapdragon-asr.md](HANDOFF-20261130-231628-voxt-snapdragon-asr.md) → [Voxt 骁龙本地 ASR](TASK-20261121-voxt-snapdragon-asr.md)
 - [HANDOFF-20261130-230848-voxt-snapdragon-asr.md](HANDOFF-20261130-230848-voxt-snapdragon-asr.md) → [Voxt 骁龙本地 ASR](TASK-20261121-voxt-snapdragon-asr.md)

@@ -22,6 +22,15 @@ func remoteSettingsView(c *ui.Context, state *remoteViewState, actions remoteAct
 			}
 		}, actions.dismissOnboardingBack)
 	}
+	if state.Managed {
+		if len(state.Cards.Groups) == 0 {
+			caption(c, i18n.T("QGenie is unavailable. Ask your administrator to configure the company text service."))
+		} else {
+			caption(c, i18n.T("To use QGenie, save your model and API key, then choose it for the features that may send text."))
+			remoteProviderCards(c, &state.Cards, actions, width)
+		}
+		return
+	}
 	caption(c, i18n.T("Voxt sends the language model the recognised or selected text, never your audio."))
 	llmWaitView(c, &state.Wait, actions, local.wait)
 	on := state.Switch

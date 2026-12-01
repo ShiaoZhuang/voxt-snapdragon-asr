@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 )
 
+func allowWindowsExternalURL(url string) bool { return url == "ms-settings:privacy-microphone" }
+
 // Set paths relative to the desktop executable so a relocated or locally rebuilt
 // copy opens the same signed runtime and model manager as the release.
 func useSnapdragonProfile(root string) {

@@ -105,7 +105,7 @@ func buildFeatureModelsViewState(translator *i18n.Translator, input featureModel
 	f := featureOf(input.Settings, feature)
 	enhance := feature != hotkey.Transcribe || input.Settings.Features.Transcribe.Enhance
 	optionsA, automaticA := modelOptionsFor(translator, input.ReadyASR, input.ShownASR)
-	optionsL, automaticL := modelOptionsFor(translator, input.ReadyLLM, input.ReadyLLM)
+	optionsL, automaticL := languageModelOptions(translator, input.ReadyLLM)
 	state := featureModelsViewState{
 		StreamingCacheMode: input.StreamingCacheMode,
 
@@ -135,6 +135,9 @@ func buildFeatureModelsViewState(translator *i18n.Translator, input featureModel
 		default:
 			openModels.Text = translator.T("No speech model is installed. Install one to transcribe.")
 		}
+		if offlineDesktop {
+			openModels.Text = translator.T("Open the launcher to restore the local speech model.")
+		}
 		state.Before = append(state.Before, openModels)
 	}
 	setUpLLM := featureModelNoticeViewState{Key: uitext.FeaturePrefix(feature) + "-no-llm", Action: "language", ActionLabel: translator.T("Set up a language model"), Warning: true}
@@ -162,7 +165,7 @@ func buildFeatureModelsViewState(translator *i18n.Translator, input featureModel
 	default:
 		state.ASRLabel, state.LLMLabel = translator.T("Speech model for Transcribe"), translator.T("Language model for Transcribe")
 	}
-	if feature == hotkey.Transcribe && len(input.ReadyLLM) == 0 && enhance {
+	if !settings.ManagedTextServices && feature == hotkey.Transcribe && len(input.ReadyLLM) == 0 && enhance {
 		setUpLLM.Key = "tr-no-llm"
 		setUpLLM.Warning = false
 		setUpLLM.Text = translator.T("No language model is set up, so the text is typed as recognised, without clean-up.")

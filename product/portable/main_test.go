@@ -31,14 +31,14 @@ func TestPrepareImportThenOfflineAndRepair(t *testing.T) {
 	plan := downloads{Models: []asset{model}, DSP: []asset{dsp}}
 	writeFile(t, prev, model.Path, "target")
 	writeFile(t, prev, "ops/example.so", "dsp")
-	if err := prepare(dir, plan, []string{prev}); err != nil {
+	if err := prepare(dir, plan, []string{prev}, rejectDownload(t)); err != nil {
 		t.Fatal(err)
 	}
-	if err := prepare(dir, plan, nil); err != nil {
+	if err := prepare(dir, plan, nil, rejectDownload(t)); err != nil {
 		t.Fatal(err)
 	}
 	writeFile(t, dir, model.Path, "changed value")
-	if err := prepare(dir, plan, []string{prev}); err != nil {
+	if err := prepare(dir, plan, []string{prev}, rejectDownload(t)); err != nil {
 		t.Fatal(err)
 	}
 	if !matches(filepath.Join(dir, model.Path), model) {
@@ -89,5 +89,24 @@ func TestRejectMismatchedDSP(t *testing.T) {
 	}
 	if _, err = os.Stat(filepath.Join(dir, so.Path)); !os.IsNotExist(err) {
 		t.Fatal("published an unverified DSP library")
+	}
+}
+
+func rejectDownload(t *testing.T) func() bool {
+	t.Helper()
+	return func() bool { t.Fatal("download requested when verified local assets were available"); return false }
+}
+
+func TestPreparationWaitsForConsent(t *testing.T) {
+	dir := t.TempDir()
+	a := testAsset("models/target.gguf", "audio")
+	a.URL = "https://invalid.example"
+	calls := 0
+	err := prepare(dir, downloads{Models: []asset{a}}, nil, func() bool { calls++; return false })
+	if err == nil || calls != 1 {
+		t.Fatalf("err=%v requests for consent=%d", err, calls)
+	}
+	if _, err := os.Stat(filepath.Join(dir, a.Path+".part")); !os.IsNotExist(err) {
+		t.Fatal("download started without consent")
 	}
 }

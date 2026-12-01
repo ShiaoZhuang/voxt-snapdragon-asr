@@ -1,4 +1,7 @@
 {
+  "The shortcut is unavailable. Select another shortcut or start dictation from the app.": "快捷键不可用。请选择另一个快捷键，或在应用中开始听写。",
+  "Press once to record and again to insert the text.": "按一次开始录音，再按一次将结果输入到光标处。",
+  "Dictation shortcut": "听写快捷键",
   "Streaming dual cache": "流式双缓存优化",
   "Streaming dual cache mode": "流式双缓存模式",
   "Basic": "基础",

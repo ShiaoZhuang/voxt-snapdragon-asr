@@ -41,7 +41,7 @@ func (a *app) openLearner() {
 // tests.
 func (a *app) learnFromSession(s session.Snapshot) {
 	d := a.prefs.Dictionary
-	if !d.Enabled || !d.Learn || s.Kind != store.KindTranscribe || s.Try || s.Landing == nil || !a.hstatus.Has(proto.MethodTextRead) {
+	if offlineDesktop || !d.Enabled || !d.Learn || s.Kind != store.KindTranscribe || s.Try || s.Landing == nil || !a.hstatus.Has(proto.MethodTextRead) {
 		return
 	}
 	ins := learn.Insertion{Text: s.Result, Landing: *s.Landing}

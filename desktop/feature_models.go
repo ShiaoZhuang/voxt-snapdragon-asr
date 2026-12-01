@@ -9,7 +9,11 @@ import (
 
 func featureModels(c *ui.Context, feature string, state *featureModelsViewState, actions featureActions, local *featureUI) {
 	prefix := state.Prefix
+	if offlineDesktop {
+		sectionTitle(c, i18n.T("Models"))
+	} else {
 	sectionTitleTip(c, i18n.T("Models"), i18n.T("Automatic uses the recommended speech model and your first language model. With no speech model installed, it uses a remote speech service you set up."))
+	}
 	for _, item := range state.Before {
 		featureModelNotice(c, prefix, item, actions)
 	}
@@ -26,11 +30,14 @@ func featureModels(c *ui.Context, feature string, state *featureModelsViewState,
 			}
 		})
 	}
+	if offlineDesktop && feature == "transcribe" {
+		return
+	}
 	featureModelSelectRow(c, prefix+"-llm", i18n.T("Language model"), state.LLMLabel, &local.llm, &state.LLM, func(id string) {
 		actions.selectFeatureModel(feature, "llm", id)
 	})
 	featureModelStatus(c, state.LLMStatus, actions)
-	if state.Fallback != nil {
+	if !offlineDesktop && state.Fallback != nil {
 		featureModelSelectRow(c, prefix+"-fallback", i18n.T("Fallback model"), i18n.T("Fallback language model for Translate"), &local.fallback, state.Fallback, actions.selectFeatureFallback)
 	}
 	for _, item := range state.After {

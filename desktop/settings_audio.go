@@ -108,19 +108,21 @@ func audioSettings(c *ui.Context, state settingsAudioViewState, actions settings
 			actions.setCleanSound(local.cleanSound)
 		}
 	})
-	settingRow(c, "audio-final", i18n.T("Recognise the whole recording again"), i18n.T("More accurate than the live text, but takes a moment after you stop. Only for speech models that show text as you speak."), func() {
-		again := !local.liveResult
-		if ui.Switch(c.Key("audio-final-switch"), &again).Label(i18n.T("Recognise the whole recording again")).Changed() {
-			local.liveResult = !again
-			actions.setLiveResult(local.liveResult)
-		}
-	})
-	settingRow(c, "audio-upload", i18n.T("Upload size limit"), i18n.T("For speech services that take the whole recording (OpenAI, Doubao): a longer recording goes in pieces of at most this size. 0 uses the service's own limit: 25 MB for OpenAI, 100 MB for Doubao."), func() {
-		if numberInput(c.Key("audio-upload-mb"), &local.uploadMB, 0, 100, 1, numOpts{Label: i18n.T("Upload size limit in MB")}) {
-			actions.setUploadMB(local.uploadMB)
-		}
-		caption(c, i18n.T("MB"))
-	})
+	if !offlineDesktop {
+		settingRow(c, "audio-final", i18n.T("Recognise the whole recording again"), i18n.T("More accurate than the live text, but takes a moment after you stop. Only for speech models that show text as you speak."), func() {
+			again := !local.liveResult
+			if ui.Switch(c.Key("audio-final-switch"), &again).Label(i18n.T("Recognise the whole recording again")).Changed() {
+				local.liveResult = !again
+				actions.setLiveResult(local.liveResult)
+			}
+		})
+		settingRow(c, "audio-upload", i18n.T("Upload size limit"), i18n.T("For speech services that take the whole recording (OpenAI, Doubao): a longer recording goes in pieces of at most this size. 0 uses the service's own limit: 25 MB for OpenAI, 100 MB for Doubao."), func() {
+			if numberInput(c.Key("audio-upload-mb"), &local.uploadMB, 0, 100, 1, numOpts{Label: i18n.T("Upload size limit in MB")}) {
+				actions.setUploadMB(local.uploadMB)
+			}
+			caption(c, i18n.T("MB"))
+		})
+	}
 	settingRow(c, "audio-length", i18n.T("Recording length limit"), i18n.T("Stops a recording at this length and recognises it; the recording window warns in the last minute. 0 means no limit."), func() {
 		if numberInput(c.Key("audio-length-min"), &local.maxMinutes, 0, 240, 5, numOpts{Label: i18n.T("Recording length limit in minutes")}) {
 			actions.setMaxMinutes(local.maxMinutes)
@@ -128,6 +130,9 @@ func audioSettings(c *ui.Context, state settingsAudioViewState, actions settings
 		caption(c, i18n.T("min"))
 	})
 
+	if offlineDesktop {
+		return
+	}
 	sectionTitle(c, i18n.T("Sounds"))
 	soundsRow(c, state.Sounds, actions)
 	settingRow(c, "audio-mute", i18n.T("Mute system audio while recording"), i18n.T("Keeps videos, music and calls out of the recording. A device you muted yourself stays muted."), func() {

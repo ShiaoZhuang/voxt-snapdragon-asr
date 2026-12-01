@@ -7,6 +7,7 @@ type featureActions interface {
 	modelsActions
 	openRemoteProvider(kind, id string)
 	openFeaturePermissions()
+	setWindowsDictationShortcut(keys string)
 	addFeatureShortcut(feature string)
 	chooseFeatureShortcut(feature string, index int, keys string)
 	setFeatureShortcutTrigger(feature string, index, trigger int)

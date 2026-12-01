@@ -117,3 +117,6 @@ learn store
 learn compose
 learn llm
 learn local
+llm settings
+local settings
+codexauth settings

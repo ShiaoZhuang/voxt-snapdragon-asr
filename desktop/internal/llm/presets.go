@@ -4,6 +4,7 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"github.com/sgl-project/sglang-omni/Voxt/internal/settings"
 	"net/url"
 	"slices"
 	"strings"
@@ -77,11 +78,19 @@ var presets = sync.OnceValue(func() []Preset {
 
 // Presets returns the remote services' presets, in display order. The
 // slice is a copy.
-func Presets() []Preset { return slices.Clone(presets()) }
+func Presets() []Preset {
+	if settings.ManagedTextServices {
+		if root := settings.QGenieEndpoint(); root != "" {
+			return []Preset{{ID: settings.QGenieID, Name: "QGenie", BaseURL: root, JSONMode: JSONPromptMode}}
+		}
+		return nil
+	}
+	return slices.Clone(presets())
+}
 
 // LookupPreset returns the preset with id.
 func LookupPreset(id string) (Preset, bool) {
-	for _, p := range presets() {
+	for _, p := range Presets() {
 		if p.ID == id {
 			return p, true
 		}
@@ -109,6 +118,13 @@ func (cfg ProviderConfig) Resolve() (Preset, error) {
 	p, ok := LookupPreset(cfg.ID)
 	if !ok {
 		return Preset{}, newErr(CodeUnknown, "provider", cfg.ID)
+	}
+	if settings.ManagedTextServices {
+		if cfg.BaseURL != p.BaseURL || cfg.ID != settings.QGenieID {
+			return Preset{}, newErr(CodeConfig, "provider", cfg.ID, "field", "baseURL")
+		}
+		p.DefaultModel = strings.TrimSpace(cfg.Model)
+		return p, nil
 	}
 	root := p.BaseURL
 	if b := strings.TrimSpace(cfg.BaseURL); b != "" {

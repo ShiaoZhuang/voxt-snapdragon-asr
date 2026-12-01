@@ -6,6 +6,7 @@ package main
 import (
 	"github.com/egoist/mygo/ui"
 	"github.com/sgl-project/sglang-omni/Voxt/internal/i18n"
+	"runtime"
 )
 
 type settingsStorageLocalUI struct {
@@ -56,7 +57,9 @@ func storageSettings(c *ui.Context, state settingsStorageViewState, actions sett
 		ui.Text(c, state.MoveError).FontSize(px(t, fsCaption)).TextColor(t.Danger)
 	}
 
-	modelFolderRows(c, state, actions, open)
+	if runtime.GOOS != "windows" {
+		modelFolderRows(c, state, actions, open)
+	}
 
 	sectionTitle(c, i18n.T("What takes up space"))
 	if state.Report == nil {

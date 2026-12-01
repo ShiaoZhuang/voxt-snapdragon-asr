@@ -34,6 +34,18 @@ func permissionsSettings(c *ui.Context, state permissionsViewState, actions perm
 // permissionRows lists the permissions, each a row made by row.
 func permissionRows(c *ui.Context, state permissionsViewState, actions permissionsActions, row func(c *ui.Context, key, title, desc string, control func())) {
 	t := c.Theme()
+	if offlineDesktop {
+		row(c, "perm-mic", i18n.T("Microphone"), i18n.T("Allow desktop apps to use your microphone in Windows Settings."), func() {
+			caption(c, state.Microphone.Status)
+			if ghostButton(c.Key("windows-mic-settings"), i18n.T("Open microphone settings")).Clicked() {
+				actions.openPrivacy(c.Services(), "ms-settings:privacy-microphone")
+			}
+		})
+		if ghostButton(c.Key("perm-recheck"), i18n.T("Check again")).Clicked() {
+			actions.recheckPermissions()
+		}
+		return
+	}
 	badge := func(permission permissionRowViewState) {
 		if !permission.Known {
 			statusMark(c, icons.InfoCircle, tok(t).Text2, permission.Status).Tooltip(i18n.T("macOS does not let apps read this permission. Check it in System Settings."))

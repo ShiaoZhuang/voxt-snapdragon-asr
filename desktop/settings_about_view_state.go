@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"runtime"
 
 	"github.com/sgl-project/sglang-omni/Voxt/internal/helper/proto"
 	"github.com/sgl-project/sglang-omni/Voxt/internal/i18n"
@@ -51,15 +52,20 @@ func buildSettingsAboutViewState(translator *i18n.Translator, input settingsAbou
 		},
 		SelfChecking: input.SelfChecking,
 	}
-	if input.Announced != "" && input.Announced == input.Version {
+	if runtime.GOOS == "windows" {
+		state.Rows[0].Title = "Snap-Voxt"
+	}
+	if runtime.GOOS != "windows" && input.Announced != "" && input.Announced == input.Version {
 		state.WhatsNew = translator.T("What's new in %s", input.Announced)
 	}
 	if system := input.SystemInfo; system != nil {
 		state.Rows = append(state.Rows,
 			settingsAboutRowViewState{Title: translator.T("System"), Value: uitext.OrDash(system.OS)},
 			settingsAboutRowViewState{Title: translator.T("Chip"), Value: uitext.OrDash(system.Chip)},
-			settingsAboutRowViewState{Title: translator.T("Memory"), Value: translator.T("%d GB", system.MemoryGB())},
 		)
+		if system.Memory > 0 {
+			state.Rows = append(state.Rows, settingsAboutRowViewState{Title: translator.T("Memory"), Value: translator.T("%d GB", system.MemoryGB())})
+		}
 	}
 	for _, check := range input.Checks {
 		state.Checks = append(state.Checks, settingsAboutCheckViewState{

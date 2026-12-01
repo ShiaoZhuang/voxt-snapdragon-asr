@@ -43,29 +43,37 @@ func generalSettings(c *ui.Context, state settingsGeneralViewState, actions sett
 		}
 	})
 
-	sectionTitle(c, i18n.T("Menu bar and login"))
-	settingRow(c, "menu-bar", i18n.T("Show in the menu bar"), "", func() {
-		if ui.Switch(c.Key("menu-bar-switch"), &local.menuBar).Label(i18n.T("Show in the menu bar")).Changed() {
-			actions.setMenuBar(local.menuBar)
-		}
-	})
-	settingRow(c, "dock", i18n.T("Show in the Dock"), i18n.T("When off, Voxt is only in the menu bar."), func() {
-		if ui.Switch(c.Key("dock-switch"), &local.dock).Label(i18n.T("Show in the Dock")).Changed() {
-			actions.setDock(local.dock)
-		}
-	})
-	settingRow(c, "close-to-tray", i18n.T("Keep running when the window closes"), i18n.T("Shortcuts keep working. Quit with ⌘Q or from the menu bar."), func() {
+	if !offlineDesktop {
+		sectionTitle(c, i18n.T("Menu bar and login"))
+		settingRow(c, "menu-bar", i18n.T("Show in the menu bar"), "", func() {
+			if ui.Switch(c.Key("menu-bar-switch"), &local.menuBar).Label(i18n.T("Show in the menu bar")).Changed() {
+				actions.setMenuBar(local.menuBar)
+			}
+		})
+		settingRow(c, "dock", i18n.T("Show in the Dock"), i18n.T("When off, Voxt is only in the menu bar."), func() {
+			if ui.Switch(c.Key("dock-switch"), &local.dock).Label(i18n.T("Show in the Dock")).Changed() {
+				actions.setDock(local.dock)
+			}
+		})
+	}
+	closeHint := i18n.T("Shortcuts keep working. Quit with ⌘Q or from the menu bar.")
+	if offlineDesktop {
+		closeHint = i18n.T("Shortcuts remain active. To exit, choose Quit from the notification area.")
+	}
+	settingRow(c, "close-to-tray", i18n.T("Keep running when the window closes"), closeHint, func() {
 		sw := ui.Switch(c.Key("close-to-tray-switch"), &local.closeToTray).Label(i18n.T("Keep running when the window closes")).Disabled(!state.MenuBar)
 		if sw.Changed() {
 			actions.setCloseToTray(local.closeToTray)
 		}
 	})
-	settingRow(c, "open-at-login", i18n.T("Open at login"), "", func() {
-		if ui.Switch(c.Key("open-at-login-switch"), &local.openAtLogin).Label(i18n.T("Open at login")).Changed() {
-			actions.setOpenAtLogin(local.openAtLogin)
-		}
-	})
+	if !offlineDesktop {
+		settingRow(c, "open-at-login", i18n.T("Open at login"), "", func() {
+			if ui.Switch(c.Key("open-at-login-switch"), &local.openAtLogin).Label(i18n.T("Open at login")).Changed() {
+				actions.setOpenAtLogin(local.openAtLogin)
+			}
+		})
 
+	}
 	sectionTitle(c, i18n.T("Features"))
 	settingRow(c, "features", i18n.T("Shown features"), i18n.T("Unchecked features leave the sidebar, and their shortcuts stop. Their settings are kept."), func() {
 		ui.Row(c).Gap(px(t, sp3)).Wrap().AlignItems(ui.Center).Children(func() {

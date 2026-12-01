@@ -245,3 +245,21 @@ func recordedKeys(row keyRow, saved string) string {
 func (a *app) markFeatureKeysHeard() {
 	a.keysHeard = true
 }
+
+func windowsBinding(keys []settings.Hotkey) string {
+	for _, h := range keys {
+		if (h.Trigger == settings.TriggerTap || h.Trigger == "") && (h.Keys == "CapsLock" || h.Keys == "Control+Option+Space") {
+			return h.Keys
+		}
+	}
+	return ""
+}
+
+func (a *app) setWindowsDictationShortcut(keys string) {
+	if keys != "CapsLock" && keys != "Control+Option+Space" {
+		return
+	}
+	a.setHotkeys(hotkey.Transcribe, true, func([]settings.Hotkey) []settings.Hotkey {
+		return []settings.Hotkey{{Keys: keys, Trigger: settings.TriggerTap}}
+	})
+}

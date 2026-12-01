@@ -216,6 +216,7 @@ func normalize(s Settings) Settings {
 	for _, f := range []*Feature{&f.Transcribe.Feature, &f.Translate.Feature, &f.Rewrite.Feature} {
 		f.ASR, f.LLM = strings.TrimSpace(f.ASR), strings.TrimSpace(f.LLM)
 	}
+	normalizePlatform(&s)
 	return s
 }
 

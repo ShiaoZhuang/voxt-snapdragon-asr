@@ -8,6 +8,7 @@ import (
 	"github.com/sgl-project/sglang-omni/Voxt/internal/i18n"
 	"github.com/sgl-project/sglang-omni/Voxt/internal/settings"
 	"github.com/sgl-project/sglang-omni/Voxt/internal/uitext"
+	"runtime"
 )
 
 // paletteItemViewState is one command in the palette's list.
@@ -63,7 +64,7 @@ func buildSheetViewState(translator *i18n.Translator, features settings.Features
 		}
 		return uitext.HotkeyGlyphs(hs[0].Keys)
 	}
-	return sheetViewState{Groups: []sheetGroupViewState{
+	state := sheetViewState{Groups: []sheetGroupViewState{
 		{translator.T("Anywhere on the Mac"), []sheetRowViewState{
 			{first(features.Transcribe.Hotkeys), translator.T("Transcribe")},
 			{first(features.Translate.Hotkeys), translator.T("Translate")},
@@ -81,4 +82,12 @@ func buildSheetViewState(translator *i18n.Translator, features settings.Features
 			{"Esc", translator.T("Close a dialog or popover")},
 		}},
 	}}
+	if runtime.GOOS == "windows" {
+		state.Groups[0].Title = translator.T("Global shortcut")
+		state.Groups[0].Rows = state.Groups[0].Rows[:1]
+		for i, row := range state.Groups[1].Rows {
+			state.Groups[1].Rows[i].Keys = windowKeys(row.Keys)
+		}
+	}
+	return state
 }

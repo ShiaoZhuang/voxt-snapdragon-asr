@@ -24,7 +24,7 @@ func (a *app) featureModelsModel(feature string) featureModelsViewState {
 		ASRStatus: a.featureModelStatus(local.ASR, feature, f.ASR), LLMStatus: a.featureModelStatus(local.LLM, feature, f.LLM),
 		ModelDeciding: a.modelDeciding,
 	}
-	if feature == hotkey.Transcribe && os.Getenv("VOXT_SNAPDRAGON_MODELS") != "" {
+	if feature == hotkey.Transcribe && (offlineDesktop || os.Getenv("VOXT_SNAPDRAGON_MODELS") != "") {
 		input.StreamingCacheMode = a.prefs.Features.Transcribe.EffectiveStreamingCacheMode()
 	}
 	a.syncFeatureModelControls(input)
@@ -88,6 +88,15 @@ func modelOptionsFor(translator *i18n.Translator, ready, shown []local.Model) (o
 	return options, automatic
 }
 
+func languageModelOptions(tr *i18n.Translator, ready []local.Model) ([]string, string) {
+	opts, automatic := modelOptionsFor(tr, ready, ready)
+	if settings.ManagedTextServices {
+		automatic = tr.T("None")
+		opts[0] = automatic
+	}
+	return opts, automatic
+}
+
 func modelLabel(ready []local.Model, id, automatic string) string {
 	for _, model := range ready {
 		if model.ID == id {
@@ -100,7 +109,7 @@ func modelLabel(ready []local.Model, id, automatic string) string {
 func (a *app) syncFeatureModelControls(input featureModelsStateInput) {
 	f := featureOf(input.Settings, input.Feature)
 	optionsA, automaticA := modelOptions(input.ReadyASR, input.ShownASR)
-	optionsL, automaticL := modelOptions(input.ReadyLLM, input.ReadyLLM)
+	optionsL, automaticL := languageModelOptions(i18n.CurrentTranslator(), input.ReadyLLM)
 	fallback := input.Settings.Features.Translate.Fallback
 	seen := strings.Join([]string{f.ASR, f.LLM, fallback, strings.Join(optionsA, "\x00"), strings.Join(optionsL, "\x00")}, "\x01")
 	local := input.Local

@@ -250,7 +250,7 @@ func snapshot(dir string, assets []asset) map[string]stamp {
 	return stamps
 }
 
-func prepare(dir string, plan downloads, roots []string) error {
+func prepare(dir string, plan downloads, roots []string, allowDownload func() bool) error {
 	lock, err := lockFolder(filepath.Join(dir, ".prepare.lock"))
 	if err != nil {
 		return fmt.Errorf("cannot prepare this folder (another copy may be preparing it): %w", err)
@@ -265,7 +265,7 @@ func prepare(dir string, plan downloads, roots []string) error {
 			return nil
 		}
 	}
-	var needed []asset
+	var missing []asset
 	for _, a := range all {
 		dest := filepath.Join(dir, a.Path)
 		if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
@@ -278,6 +278,14 @@ func prepare(dir string, plan downloads, roots []string) error {
 		if ok {
 			continue
 		}
+		missing = append(missing, a)
+	}
+	if len(missing) > 0 && !allowDownload() {
+		return errors.New("local assets are missing or damaged; supply the original files offline or approve the download / 缺少本地资源，请离线补齐或允许下载")
+	}
+	var needed []asset
+	for _, a := range missing {
+		dest := filepath.Join(dir, a.Path)
 		if a.URL != "" {
 			if err := fetch(dest, a); err != nil {
 				if len(a.Parts) == 0 {
@@ -324,10 +332,22 @@ func run() error {
 		return err
 	}
 	dir := filepath.Join(filepath.Dir(exe), "app")
-	if err := prepare(dir, plan, imports()); err != nil {
+	allowDownload := confirmAssetDownload
+	prepareOnly := false
+	for _, arg := range os.Args[1:] {
+		switch arg {
+		case "--offline":
+			allowDownload = func() bool { return false }
+		case "--prepare-only":
+			prepareOnly = true
+		default:
+			return fmt.Errorf("unknown option %s", arg)
+		}
+	}
+	if err := prepare(dir, plan, imports(), allowDownload); err != nil {
 		return err
 	}
-	if len(os.Args) == 2 && os.Args[1] == "--prepare-only" {
+	if prepareOnly {
 		fmt.Println("Ready.")
 		return nil
 	}

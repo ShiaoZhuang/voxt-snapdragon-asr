@@ -79,7 +79,7 @@ func (a *app) commands() []command {
 	nav := i18n.T("Go to")
 	var cmds []command
 	add := func(id, group, title, en, keys string, enabled bool, run func()) {
-		cmds = append(cmds, command{id: id, group: group, title: title, en: en, keys: keys, run: run, enabled: enabled})
+		cmds = append(cmds, command{id: id, group: group, title: title, en: en, keys: windowKeys(keys), run: run, enabled: enabled})
 	}
 	for _, p := range pages { // every sidebar page (shell_pages.go navGroups)
 		if !a.pageHidden(p.path) {

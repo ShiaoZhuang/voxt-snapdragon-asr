@@ -12,6 +12,8 @@
 package codexauth
 
 import (
+	"github.com/sgl-project/sglang-omni/Voxt/internal/settings"
+
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -228,6 +230,9 @@ func (s *Session) load() error {
 // together share one refresh, which goes on when they are cancelled: a
 // rotated refresh token must reach the Keychain.
 func (s *Session) Token(ctx context.Context, stale string) (Credential, error) {
+	if settings.ManagedTextServices {
+		return Credential{}, ErrSignedOut
+	}
 	s.mu.Lock()
 	if err := s.load(); err != nil {
 		s.mu.Unlock()

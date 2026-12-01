@@ -73,7 +73,7 @@ func (l *Library) Installed(kind Kind) []Model {
 // removes it from VoxtNew (models.Manager.Delete: its files go unless
 // another ActNow app uses them, or whoever does with scope AllApps).
 func (l *Library) Delete(ctx context.Context, id string, scope fammodels.Scope) ([]fammodels.Result, error) {
-	if l.open.Unload != nil {
+	if !l.models.Packaged(id) && l.open.Unload != nil {
 		l.open.Unload(id)
 	}
 	return l.models.Delete(ctx, id, scope)

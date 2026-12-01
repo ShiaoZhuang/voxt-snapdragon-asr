@@ -10,6 +10,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"strings"
 	"sync/atomic"
@@ -125,13 +126,15 @@ func (a *app) openShell(lib *library) {
 // language and deep links. main calls it before App.Run.
 func (a *app) connectShell(logDir string) {
 	a.logDir = logDir // Settings → Storage, Diagnostics
-	if logDir != "" {
+	if logDir != "" && runtime.GOOS != "windows" {
 		a.logs.Close()
 		a.logs = logs.New(logs.Options{Dir: logDir, Bus: a.bus})
 		log.SetOutput(io.MultiWriter(os.Stderr, a.logs.Writer("app")))
 		keepCrashes(logDir)
 	}
-	mygo.App.OnOpenURL(func(u string) { a.post(func() { a.openURL(u) }) })
+	if runtime.GOOS != "windows" {
+		mygo.App.OnOpenURL(func(u string) { a.post(func() { a.openURL(u) }) })
+	}
 }
 
 // keepCrashes has the Go runtime write a crash (a panic, a fatal error)

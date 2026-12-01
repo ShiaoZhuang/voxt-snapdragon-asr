@@ -4,6 +4,7 @@ package main
 // badges, the ⌘1–⌘6 shortcuts and the paths that moved.
 
 import (
+	"runtime"
 	"strings"
 
 	"github.com/sgl-project/sglang-omni/Voxt/internal/i18n"
@@ -56,7 +57,7 @@ var shortcutPages = []string{"/home", "/history", "/transcribe", "/translate", "
 // pageHidden reports whether path is the page of a feature the user hid
 // (settings.Features.Hidden, whose ids are the pages' paths).
 func (a *app) pageHidden(path string) bool {
-	return a.prefs.Features.IsHidden(strings.TrimPrefix(path, "/"))
+	return (offlineDesktop && path == "/app-enhancement") || a.prefs.Features.IsHidden(strings.TrimPrefix(path, "/"))
 }
 
 // pages are every page of the sidebar, in its order: the router's pages,
@@ -73,11 +74,19 @@ var pages = func() []navPage {
 	return out
 }()
 
+// windowKeys spells the primary modifier used by MyGo's window shortcuts.
+func windowKeys(s string) string {
+	if runtime.GOOS != "windows" {
+		return s
+	}
+	return strings.NewReplacer("⇧", "Shift+", "⌘", "Ctrl+", "⌥", "Alt+").Replace(s)
+}
+
 // pageKeys is the shortcut of a page ("⌘1"), "" when it has none.
 func pageKeys(path string) string {
 	for i, p := range shortcutPages {
 		if p == path {
-			return "⌘" + itoa(i+1)
+			return windowKeys("⌘") + itoa(i+1)
 		}
 	}
 	return ""

@@ -76,7 +76,12 @@ var speechPresets = []Speech{
 
 // SpeechPresets returns the remote speech services, in display order (a
 // copy).
-func SpeechPresets() []Speech { return slices.Clone(speechPresets) }
+func SpeechPresets() []Speech {
+	if settings.ManagedTextServices {
+		return nil
+	}
+	return slices.Clone(speechPresets)
+}
 
 // Streams says whether the service recognises model while the user
 // speaks.
@@ -94,6 +99,9 @@ func (s Speech) EndpointOf(model string) string {
 
 // LookupSpeech returns the speech service id.
 func LookupSpeech(id string) (Speech, bool) {
+	if settings.ManagedTextServices {
+		return Speech{}, false
+	}
 	i := slices.IndexFunc(speechPresets, func(p Speech) bool { return p.ID == id })
 	if i < 0 {
 		return Speech{}, false
@@ -104,6 +112,9 @@ func LookupSpeech(id string) (Speech, bool) {
 // SpeechSetup is the user's setup of speech service id, and whether there
 // is one.
 func SpeechSetup(s settings.Settings, id string) (settings.Provider, bool) {
+	if settings.ManagedTextServices {
+		return settings.Provider{ID: id}, false
+	}
 	return setupIn(s.Providers.ASR, id)
 }
 
@@ -136,7 +147,7 @@ func SpeechModel(p settings.Provider) string {
 // presets' order.
 func SpeechReady(s settings.Settings, hasKey func(id string) bool) []settings.Provider {
 	var out []settings.Provider
-	for _, pr := range speechPresets {
+	for _, pr := range SpeechPresets() {
 		if p, ok := SpeechSetup(s, pr.ID); ok && (hasKey(p.ID) || SpeechKeyOptional(p)) {
 			out = append(out, p)
 		}

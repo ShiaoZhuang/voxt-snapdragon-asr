@@ -85,8 +85,10 @@ func (a *app) permissionsModel() permissionsViewState {
 // recheckPermissions reads the permissions: at once here (cheap system
 // calls), then as the helper sees them.
 func (a *app) recheckPermissions() {
-	a.perms.mic, a.perms.access, a.perms.checked = a.permSys.Microphone(), a.permSys.AccessibilityTrusted(), true
-	a.perms.speech = a.permSys.SpeechRecognition()
+	if !offlineDesktop {
+		a.perms.mic, a.perms.access, a.perms.checked = a.permSys.Microphone(), a.permSys.AccessibilityTrusted(), true
+		a.perms.speech = a.permSys.SpeechRecognition()
+	}
 	if a.hstatus.Has(proto.MethodPermissionsStatus) {
 		helperCall(a, proto.MethodPermissionsStatus, nil, 5*time.Second, a.helperPerms)
 	}
@@ -147,6 +149,9 @@ func (a *app) askRequired() {
 
 // openPrivacy opens a pane of System Settings.
 func (a *app) openPrivacy(services permissionServices, url string) {
+	if offlineDesktop && !allowWindowsExternalURL(url) {
+		return
+	}
 	if a.win == nil {
 		services.OpenURL(url)
 		return

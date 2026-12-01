@@ -12,6 +12,7 @@ package main
 
 import (
 	"context"
+	"runtime"
 	"strings"
 	"time"
 
@@ -178,6 +179,9 @@ func (a *app) trayToolTip() string {
 	}
 	if a.sess.State.Live() {
 		return i18n.T("Transcribing")
+	}
+	if runtime.GOOS == "windows" {
+		return "Snap-Voxt"
 	}
 	return "Voxt"
 }

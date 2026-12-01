@@ -174,9 +174,6 @@ type guiThreadInfo struct {
 	rect                                      [4]int32
 }
 
-// Enabled only in the enterprise build. Unknown editor controls keep results in the app.
-var enterpriseNativeEditOnly string
-
 func focused(tid uintptr) (uintptr, bool) {
 	var info guiThreadInfo
 	info.size = uint32(unsafe.Sizeof(info))
@@ -189,7 +186,8 @@ func focused(tid uintptr) (uintptr, bool) {
 	name := strings.ToLower(syscall.UTF16ToString(class[:]))
 	style, _, _ := windowStyle.Call(info.focus, uintptr(uint32(0xfffffff0)))
 	nativeEdit := name == "edit" || strings.HasPrefix(name, "richedit")
-	if enterpriseNativeEditOnly == "yes" && !nativeEdit {
+	// Keep the result in the desktop card if Windows cannot identify a text field.
+	if !nativeEdit {
 		return 0, false
 	}
 	return info.focus, nativeEdit && style&0x20 != 0
@@ -207,7 +205,7 @@ type unicodeInput struct {
 func insertAtTarget(text string, target uint32) (frontApp, error) {
 	hwnd, tid, app := frontWindow()
 	focus, password := focused(tid)
-	if target != 0 && target != app.PID || hwnd == 0 || focus == 0 || password {
+	if target == 0 || target != app.PID || hwnd == 0 || focus == 0 || password {
 		return app, errors.New("foreground target unavailable")
 	}
 	if text == "" {

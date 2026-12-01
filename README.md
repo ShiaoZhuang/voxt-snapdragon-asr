@@ -1,15 +1,15 @@
 # Snap-Voxt
 
-Snap-Voxt 为骁龙 Windows on Arm 笔记本提供本地语音转文本，测试平台为 Snapdragon X Elite、Windows 11 ARM64。模型准备好后，日常听写和麦克风语音转录可完全断网运行，适合需要本地处理敏感录音的个人和企业。
+Snap-Voxt 是为骁龙 Windows on Arm 笔记本适配的离线语音转文本应用，测试平台为 Windows 11 ARM64、Snapdragon X Elite。模型就绪后，录音、流式预览和最终听写均可断网完成。音频编码器、Qwen3-ASR 1.7B 主模型与 DFlash 草稿模型均在骁龙 HTP NPU 上推理。
 
 ## 使用
 
-下载 ZIP 并全部解压，运行 **Snap-Voxt.exe**。首次使用需要原厂 NPU 驱动和约 4 GB 可用空间。完成欢迎向导后，在 Voxt 主页和侧栏进入历史、转录、改写、会议或设置。点按 **Caps Lock** 开始听写，再按一次将文字输入当前输入框。[下载 Windows ARM64 版](https://github.com/ShiaoZhuang/voxt-snapdragon-asr/releases/download/v1.5.2/Snap-Voxt-1.5.2-windows-arm64.zip)
+下载 Windows ARM64 ZIP，全部解压，双击最外层的 **Snap-Voxt.exe** 进入完整主页。首次使用请预留约 4 GB。启动器优先复用本地资源，缺文件时会询问是否下载。升级前退出旧程序，可解压到原目录复用模型。[下载发行版](https://github.com/ShiaoZhuang/voxt-snapdragon-asr/releases/latest)
 
-听写默认在本机完成。需要润色或生成会议纪要时，可在设置中配置 LLM 服务；启用后，相应内容会发送给所选服务。
+点按 **Caps Lock** 开始听写，再按一次结束。在记事本等可识别的文本框中可直接输入，其他窗口可从结果卡复制。默认关闭转录历史和录音留存。手工词典保存在本机。企业可预设 QGenie，让用户主动调用公司 API 对文字进行改写或生成会议纪要。[Windows 功能与数据说明](product/WINDOWS.md)
 
 ## 实现与开发
 
-前端基于 Voxt，适配 Windows 麦克风、全局快捷键和文本输入。流式预览复用音频编码结果和主模型 KV 缓存。后端使用 llama.cpp 和 ggml-hexagon，音频编码器、Qwen3-ASR 主模型和 DFlash 草稿模型均使用骁龙 HTP NPU。DFlash 通过投机解码加速生成。
+完整桌面基于 Voxt，适配 Windows 麦克风、全局快捷键、输入和凭据存储。流式预览复用音频编码结果和主模型 KV 缓存，每次预览使用一次整段 Mel 计算。后端采用 llama.cpp、ggml-hexagon 和 DFlash 投机解码。
 
-默认分支 `main` 提供正式版源码。发行 ZIP 同时包含可运行程序和 `src/` 源码，可直接修改、重新编译和调试。[构建指南](product/BUILD.md)
+正式版源码在 `main`。同一个 ZIP 包含可运行程序、可编辑的桌面与后端源码及构建脚本。[构建与调试](product/BUILD.md)

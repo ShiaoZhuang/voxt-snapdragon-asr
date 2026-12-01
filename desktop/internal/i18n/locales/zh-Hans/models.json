@@ -1,4 +1,6 @@
 {
+  "Model files are missing. Open the Snap-Voxt launcher to restore them.": "模型文件不完整。请打开 Snap-Voxt 启动器修复。",
+  "The launcher installs and verifies the model files.": "启动器负责安装并校验模型文件。",
   "%d installed": "已安装 %d 个",
   "%d model": "%d 个模型",
   "%d models": "%d 个模型",

@@ -357,7 +357,7 @@ const (
 
 // Defaults returns the settings of a fresh install.
 func Defaults() Settings {
-	return Settings{
+	s := Settings{
 		Version:    Version,
 		General:    General{MenuBar: true, CloseToTray: true},
 		Appearance: Appearance{Theme: ThemeSystem, Palette: DefaultPalette, WindowTransparency: DefaultWindowTransparency, Scale: 1},
@@ -375,6 +375,11 @@ func Defaults() Settings {
 		AppEnhancement: AppEnhancement{Enabled: true},
 		Dictionary:     Dictionary{Enabled: true, ASRHints: true, Glossary: true},
 	}
+	if OfflineDesktop {
+		s.Privacy.KeepHistory = false
+	}
+	normalizePlatform(&s)
+	return s
 }
 
 // Migrate reads a stored document, fills what it lacks with the defaults
@@ -383,6 +388,9 @@ func Migrate(data []byte) (Settings, error) {
 	s := Defaults()
 	if len(data) == 0 {
 		return s, nil
+	}
+	if OfflineDesktop {
+		s.Version = 0 // a legacy document may have no version
 	}
 	if err := json.Unmarshal(data, &s); err != nil {
 		return Defaults(), err

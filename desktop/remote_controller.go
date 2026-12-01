@@ -96,7 +96,11 @@ func (a *app) openRemoteKeyURL() {
 	}
 }
 
-func (a *app) openChatGPTUsage() { openExternal(chatgptUsageURL) }
+func (a *app) openChatGPTUsage() {
+	if !settings.ManagedTextServices {
+		openExternal(chatgptUsageURL)
+	}
+}
 
 func (a *app) dismissChatGPTError() {
 	a.chatLogin.err, a.chatLogin.more, a.chatLogin.code = "", "", ""

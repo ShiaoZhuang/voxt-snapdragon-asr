@@ -1,6 +1,7 @@
 package session
 
 import (
+	"github.com/sgl-project/sglang-omni/Voxt/internal/settings"
 	"context"
 	"errors"
 	"fmt"
@@ -60,7 +61,7 @@ func (m *Manager) Retry(ctx context.Context, req RetryRequest) (store.Entry, err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	r := &run{m: m, id: e.ID, req: StartRequest{Kind: e.Kind}, settings: cfg.Settings(), ctx: ctx, cancel: cancel, llmCtx: ctx,
+	r := &run{m: m, id: e.ID, req: StartRequest{Kind: e.Kind}, settings: m.sessionSettings(), ctx: ctx, cancel: cancel, llmCtx: ctx,
 		stop: make(chan struct{}), recorded: make(chan struct{}), pcm: newPCMBuffer(), target: e.TargetLang, typed: e.TypedText, onDraft: req.OnDraft}
 	r.pcm.append(pcm)
 	r.retryScene(e)
@@ -106,7 +107,7 @@ func (r *run) retryScene(e store.Entry) {
 	r.req.Target = app
 	global := appctx.Match{Source: appctx.SourceGlobal, App: app}
 	cfg := r.m.cfg.Scene
-	if cfg == nil || cfg.Rules == nil || e.AppBundle == "" {
+	if settings.OfflineDesktop || cfg == nil || cfg.Rules == nil || e.AppBundle == "" {
 		r.setScene(global, false)
 		return
 	}
