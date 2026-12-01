@@ -1,4 +1,44 @@
 {
+  "geniex_htp": {
+    "version": "v0.12.0",
+    "llama_cpp": "93cf736a8d1d46aa922e27eb64aa712bcd5ebc30",
+    "test_host_revision": "e412c6f468b7b9e0f16f2540244236f8ad68e9ae",
+    "url": "https://github.com/qualcomm/GenieX/releases/download/v0.12.0/geniex-sdk-windows-arm64-v0.12.0.zip",
+    "sha256": "0420541ea042b1d4a784b4a363a05c711cd83f871b1acdc44b3f21f093d20cf4",
+    "files": {
+      "libggml-htp.cat": "cbff7cbfa391f0a79c78432572ef926bbbc07c9d6889ddd21e2a4e48ffa3a8e9",
+      "libggml-htp-v73.so": "43786e2aa9ebc70cb17a879c1ff821263cb1fc4a673ca08720c7be25a8aa0ddd"
+    }
+  },
+  "hexagon_sdk": {
+    "version": "6.7.0.0",
+    "url": "https://github.com/snapdragon-toolchain/hexagon-sdk/releases/download/v6.7.0.0/hexagon-sdk-v6.7.0.0-arm64-wos.tar.xz",
+    "sha256": "9eb256cc7b102f721365151a470a33980069a18b9209e1d56a6d2fa430369759"
+  },
+  "windows_signing_tools": {
+    "inf2cat": {
+      "url": "https://api.nuget.org/v3-flatcontainer/microsoft.windows.wdk.arm64/10.0.26100.6584/microsoft.windows.wdk.arm64.10.0.26100.6584.nupkg",
+      "sha256": "e705b2a63eab891def8f98087666f93e8f21da8e3b5def81a624b83fef5bdae9",
+      "prefix": "c/bin/10.0.26100.0/x86/",
+      "executable": "Inf2Cat.exe"
+    },
+    "signtool": {
+      "url": "https://api.nuget.org/v3-flatcontainer/microsoft.windows.sdk.buildtools/10.0.26100.6584/microsoft.windows.sdk.buildtools.10.0.26100.6584.nupkg",
+      "sha256": "0fe1f6a5e83781e72a6506c94aed73f17897e0ac4421aedd13560baddd228586",
+      "prefix": "bin/10.0.26100.0/arm64/",
+      "executable": "signtool.exe"
+    }
+  },
+  "opencl": {
+    "headers": {
+      "repo": "https://github.com/KhronosGroup/OpenCL-Headers.git",
+      "commit": "6fe718c31a45fe25151362a72ef041c3a1047cbd"
+    },
+    "loader": {
+      "repo": "https://github.com/KhronosGroup/OpenCL-ICD-Loader.git",
+      "commit": "b7bd2803acc779c03d96588e9ca9e9568a18698a"
+    }
+  },
   "llama_cpp": {
     "repo": "https://github.com/ggml-org/llama.cpp.git",
     "commit": "e412c6f468b7b9e0f16f2540244236f8ad68e9ae"

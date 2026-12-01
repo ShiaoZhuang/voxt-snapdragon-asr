@@ -1,0 +1,18 @@
+{
+  "backend/OpenCL.dll": "ac77694ee54f02bfdfcc70ac2d4410ca1f5789caaff48d811885895fa385cc0b",
+  "backend/qwen3_asr_server.exe": "96658c268b9d12c46c42e468371ca0b37c240e19e3624582d4bce7046bad1dbc",
+  "licenses/llama/LICENSE": "4b45cbe16d7b71b89ae6127e26e0d90a029198ca5e958ad8e3d0b8bbed364d8b",
+  "licenses/llama/LICENSE-jsonhpp": "c0d068392ea65358b798b8c165103560f06e9e3b38c4ab4e2d8810a7b931af86",
+  "licenses/llama/SHA256.txt": "b81d0022ca6367918c67b57e9647d3513ee58809fd4b0ef0b3492f1356bced25",
+  "licenses/llama/xxHash.txt": "6ffedbc0f7878612d2b23589f1ff2ab15633e1df7963a5d9fc750ec5500c7e7a",
+  "licenses/runtime/Khronos-OpenCL.txt": "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4",
+  "licenses/runtime/LLVM-MinGW.txt": "8d85c1057d742e597985c7d4e6320b015a9139385cff4cbae06ffc0ebe89afee",
+  "licenses/runtime/MinGW-w64/COPYING": "99a69660981156c21336fdb5661f89341b013c94e4bf9e1c7467b4745718397f",
+  "licenses/runtime/MinGW-w64/COPYING.MinGW-w64-runtime.txt": "1db8da07b436c68833c0673ffee3d9fcb2526047f3820b81661865dfedc79a1f",
+  "licenses/runtime/MinGW-w64/COPYING.MinGW-w64.txt": "f38e6194bd3bfa1b654f118e5acefe0aead437bbe669eee43957ccc65a7127f1",
+  "licenses/runtime/MinGW-w64/COPYING.winpthreads.txt": "63263614cdd29f2f93cba85e992f041b31f9fc7b4033692f31269489a8a1b177",
+  "licenses/runtime/MinGW-w64/COPYING.winstorecompat.txt": "fa7368d1f93d890c173177475d8ec7aff265a7d08f1f364d66f74d138978ce36",
+  "licenses/runtime/Voxt.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+  "licenses/runtime/llama.cpp.txt": "94f29bbed6a22c35b992c5c6ebf0e7c92f13b836b90f36f461c9cf2f0f1d010d",
+  "test/sample.wav": "53eb62e247280c0c408de48a5e4c899bfda5cfad8564f040b2e0560662130dd1"
+}

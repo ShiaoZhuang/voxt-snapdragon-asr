@@ -1,73 +1,37 @@
-# Voxt Snapdragon ASR
+# Voxt
 
-Windows ARM64 本地推理移植。开发与实机验收顺序见 [PLAN.md](PLAN.md)，当前工程状态见 [Tasks/INDEX.md](Tasks/INDEX.md)。
+在 Snapdragon X Elite 的 Windows 11 ARM64 笔记本上本地听写。点按 **Caps Lock** 开始录音，再点一次结束，文字写入当前输入框。当前版本为 **1.5.0**。
 
-## 复现 Mac 基准
+## 下载使用
 
-以下命令从仓库根目录运行。需要 Python 3.11+、Voxt 指定的 Go 工具链，以及能运行的 Mac MLX 基准二进制。 `patches/voxt-mlx-baseline.patch` 是在锁定 SGLang-Omni 提交上重建 Mac 基准的改动。准备脚本另在临时副本中记录 Voxt 实际收到的 SSE 完成事件。
+1. 从 [GitHub Release 下载 Voxt 的便携 ZIP](https://github.com/ShiaoZhuang/voxt-snapdragon-asr/releases/download/v1.5.0/Voxt-1.5.0-windows-arm64.zip)，在 Windows 资源管理器中选择「全部解压」。
+2. 双击解压目录最外层的 **Voxt.exe**。首次启动检查已有文件，补齐本地听写所需的模型和运行库。建议预留 4 GB。下载中断可重新打开继续。
+3. 点「本机自检」，然后在记事本里试一次 Caps Lock 听写。若已有 Pilot 在运行，先退出旧程序。
+
+应用随文件夹移动。完成首次准备后可断网使用。需要笔记本已有 OEM NPU 驱动。麦克风音频和转写文字由本机处理。
+
+## 首次下载的内容
+
+| 组件 | 首次来源 | 本地用途 |
+|---|---|---|
+| Qwen3-ASR 1.7B Q8_0，2.165 GB | [Hugging Face 固定版本](https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/tree/36a678687ba7d07a74ca70ccb0e36902e005fb80) | 主模型。若原址失败，启动器可从本仓库 Veri 1 的等价分片恢复。 |
+| F16 音频编码器，642 MB；Q4 DFlash 草稿，236 MB | [本项目已发布的 GGUF](https://github.com/ShiaoZhuang/voxt-snapdragon-asr/releases/tag/veri-1) | 编码音频及加速文本生成。上游编码器是 BF16，草稿发布源是 safetensors，这里直接使用已验证的转换产物。 |
+| v73 DSP 库及签名目录 | [Qualcomm GenieX v0.12.0](https://github.com/qualcomm/GenieX/releases/tag/v0.12.0) | 从约 96 MB 的官方 ZIP 取出 libggml-htp-v73.so 和 libggml-htp.cat。准备完成后移除临时归档。 |
+
+首次准备会检查项目已知的旧安装路径，找到与发布 SHA-256 匹配的文件就复用。其他位置可以从旧目录复制模型到 app/models，或设置 VOXT_PORTABLE_IMPORT 指向原目录后启动。每次预览和终稿沿用 1.5 的 Enhanced 调度、音频编码和 Target KV 双缓存，以及单次整段频谱计算。
+
+## 修改与构建
+
+直接 clone 默认的 **main** 即可取得正式产品源码，也可以 fork 后修改、编译自己的版本。发布标签（如 v1.5.0）固定对应版本。新功能在 feature/* 开发，加速对照在 experiment/* 开发，经验证的改动才合入 main。
+
+开发端需要 Git、Python 3.11+、Go（支持自动获取上游 go.mod 锁定的工具链）和 tar。Windows 上使用原生 ARM64 开发工具。在仓库根目录运行：
 
 ```sh
-python3 scripts/prepare_benchmark.py --voxt-repo ../sglang-omni --destination .local/voxt-benchmark
-mkdir -p build
-(cd .local/voxt-benchmark/Voxt && go build -mod=readonly -o ../../../build/final-benchmark ./cmd/final-benchmark)
-scripts/run_mlx_baseline.sh /path/to/qwen3_asr_server .local/mac-baseline
-python3 benchmark/summarize.py .local/mac-baseline
-```
-
-`VOXT_MODEL_ROOT` 可覆盖默认 Voxt 模型库。各模式输出 31 条 `main zh`，另含一次预热和五条无词典对照。JSONL 保留逐段 SSE 和 Voxt 拼接后的文本。报告中的主指标只汇总 31 条主评测。原始输出保存在忽略目录 `.local/`。
-
-## 复现 llama.cpp 探针
-
-Mac 用 CMake、C++ 编译器和 jq 构建，用 Python 环境载入锁定版本的 GGUF 库。下列示例从 Voxt 模型库获得已通过 SHA-256 的 Draft 权重。
-
-```sh
-scripts/build_upstream_probe.sh
-scripts/fetch_probe_models.sh
-python3 -m venv .local/gguf-python
-.local/gguf-python/bin/pip install .local/llama-e412c6f4/gguf-py
-
-scratch=.local/gguf-probe
-draft_snapshot="/path/to/Qwen3-ASR-1.7B-dflash/snapshot"
-.local/gguf-python/bin/python scripts/convert_asr_models.py projector \
-  "$scratch/mmproj-Qwen3-ASR-1.7B-bf16.gguf" "$scratch/mmproj-Qwen3-ASR-1.7B-f16.gguf"
-.local/gguf-python/bin/python scripts/convert_asr_models.py draft "$draft_snapshot" \
-  "$scratch/draft-bf16.gguf" --target "$scratch/Qwen3-ASR-1.7B-Q8_0.gguf"
-build/llama-probe/bin/llama-quantize "$scratch/draft-bf16.gguf" "$scratch/draft-q4_0.gguf" Q4_0
-
-python3 scripts/probe_transcription.py \
-  --wav .local/voxt-benchmark/Voxt/testdata/eval/zh-plain-1.wav \
-  --projector "$scratch/mmproj-Qwen3-ASR-1.7B-f16.gguf" \
-  --draft "$scratch/draft-q4_0.gguf" --output .local/probe-draft
-```
-
-省略 `--draft` 测 Target-only，加 `--cpu` 测 CPU。探针记录上游命令、服务器日志和 SSE；Voxt 托管、停止规则和完整元数据由移植服务实现。F16 音频塔保留原 mmproj 的 F32 bias、归一化和位置参数。
-
-## Voxt 托管后端和 Windows ARM64
-
-Mac 可用 `scripts/build_voxt_backend.sh` 构建 `qwen3_asr_server`。脚本在独立的上游源码副本中应用 `patches/llama-voxt.patch`。模型目录分别提供 `target.gguf`、`mmproj.gguf`；加载草稿时通过 `--draft-model-path` 传入包含 `draft-4.gguf`、`draft-6.gguf` 或 `draft-8.gguf` 的目录。位数对应 Q4_0、Q6_K 或 Q8_0，首轮的包包含 Q4_0。评测器调用同一 EXE 和 Voxt 现有的 Final 请求。设置 `VOXT_ASR_TRACE=1` 可在 SSE 元数据里采集实际输出 token 及前三轮的候选与验证结果。
-
-在 Mac 上运行 `scripts/win-arm64/build_on_mac.sh` 构建 Windows ARM64 + Adreno OpenCL，再运行 `python3 scripts/win-arm64/package_on_mac.py dist/voxt-snapdragon-veri-1` 组装可拷贝的离线目录。运行目录可含空格。实机命令与回传文件见 [Handoff.MD](Handoff.MD)。
-
-## 从 GitHub 获取 Veri 1
-
-在骁龙本使用 PowerShell。克隆只取源码，下载脚本会从同一个 GitHub 仓库的 Release 组装程序、评测音频和模型，再逐个核对 SHA-256。已校验的模型可在重跑时复用。网络需要能跟随 GitHub Release 的资产下载重定向。
-
-```powershell
 git clone https://github.com/ShiaoZhuang/voxt-snapdragon-asr.git
 cd voxt-snapdragon-asr
-.\scripts\win-arm64\fetch_veri1.ps1
-.\scripts\win-arm64\run_verify.ps1 -Quick
+python product/build.py
 ```
 
-快速检查通过后，用同一路径运行 `run_verify.ps1`，省略 `-Quick`。 已安装 Veri 1 时，`git pull --ff-only` 后可从仓库脚本直接复用原安装。自定义安装目录可通过 `-InstallDirectory` 指定。回传输出目录的 `verify_report.md` 和 `verify_stats.json`。
+产物在 **dist/Voxt**。启动器、桌面和录音助手从源码编译。构建脚本获取固定的上游 Voxt 源码，并从发布包复用校验过的推理后端与运行时文件。修改 [桌面入口](product/desktop/main.go)、[快捷键和麦克风](native/windows-helper) 或 [便携启动器](product/portable) 后重新执行同一命令即可。加 `--zip` 可以生成自己的便携发行包。
 
-如果骁龙本可以访问 Hugging Face，可以用 `fetch_veri1.ps1 -TargetSource HuggingFace` 从上游下载字节相同的 Q8_0 Target。程序包、F16 音频编码器和 Q4 Draft 仍由 GitHub Release 提供。两条路径使用相同 SHA-256，已经校验通过的文件自动复用。未完成的 GitHub 分片和 Hugging Face 下载进度各自保留。
-
-若卡在下载 `mmproj.gguf`，可加 `-ProjectorSource HuggingFace` 取上游 BF16 音频编码器，再使用 Release 中的原生 ARM64 工具在本地一次性转成原 Veri 1 FP16 文件。脚本只有在转换产物的 SHA-256 与原 F16 一致时才安装，推理精度与验收基线保持一致。已下载的原版 BF16 或已安装的 FP16 都可以复用。`-TargetSource HuggingFace` 可同时使用。
-
-转换器源代码在 `tools/projector-fp16`。布局配方包含原文件数据区起点、原 Veri 1 FP16 的 GGUF 元数据头及要转换的 BF16 张量区间。可用 `scripts/win-arm64/make_projector_layout.py` 对照两个同版本 GGUF 重建该配方。
-
-
-## 提交与实机迭代
-
-小步修复在专题分支上提交，通过同一个 GitHub PR 交给实机验证。需要连续试错时，可以单独检出该分支。一个主题通过后用 Squash and merge 合入 `main`，PR 保留分支的提交、讨论和结果。`Veri:` 留给正式交接版本。已经公开的提交和验收 tag 继续作为原交付的定位点。
+修改推理后端时，使用 [原生后端构建指南](product/BUILD.md) 编译自己的 llama.cpp 服务，再通过 `--backend-dir` 放入便携包。音频与生成代码位于 [native](native)，固定的上游版本和源码补丁分别在 [sources.lock.json](sources.lock.json) 与 [patches](patches)。第三方组件沿用各自许可，发行包的 app/licenses 包含所用组件的声明。

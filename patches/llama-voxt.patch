@@ -1,7 +1,7 @@
 --- a/tools/server/CMakeLists.txt
 +++ b/tools/server/CMakeLists.txt
 @@ -76,3 +76,13 @@
- 
+
  target_link_libraries(${TARGET} PRIVATE llama-server-impl)
  target_compile_features(${TARGET} PRIVATE cxx_std_17)
 +
@@ -23,16 +23,16 @@
 +    int32_t audio_channels; // audio: source channel count
  };
  typedef struct mtmd_helper_media_meta mtmd_helper_media_meta;
- 
+
 --- a/tools/mtmd/mtmd-helper.cpp
 +++ b/tools/mtmd/mtmd-helper.cpp
 @@ -941,7 +941,7 @@
  }
- 
+
  int32_t mtmd_helper_get_media_meta(const unsigned char * buf, size_t len, mtmd_helper_init_opt opt, mtmd_helper_media_meta * out) {
 -    *out = {MTMD_HELPER_MEDIA_TYPE_UNKNOWN, 0, 0, 0, -1.0f, -1};
 +    *out = {MTMD_HELPER_MEDIA_TYPE_UNKNOWN, 0, 0, 0, -1.0f, -1, 0};
- 
+
      if (audio_helpers::is_audio_file((const char *) buf, len)) {
          // zero channels and rate: the source format, so the length comes from the header (or an mp3 frame scan)
 @@ -956,6 +956,7 @@
@@ -51,25 +51,25 @@
       */
 -    void start_loop(int64_t idle_sleep_ms = -1);
 +    void start_loop(int64_t idle_sleep_ms = -1, const std::function<void()> & started = {});
- 
+
      // while waiting for work() to finish, run process_new_tasks on the worker thread
      // returns once work() is done (may throw exceptions)
 @@ -186,7 +186,7 @@
- 
+
      // same as recv(), but have timeout in seconds
      // if timeout is reached, nullptr is returned
 -    server_task_result_ptr recv_with_timeout(const std::unordered_set<int> & id_tasks, int timeout);
 +    server_task_result_ptr recv_with_timeout(const std::unordered_set<int> & id_tasks, std::chrono::milliseconds timeout);
- 
+
      // single-task version of recv()
      server_task_result_ptr recv(int id_task);
 @@ -235,7 +235,7 @@
- 
+
      // return nullptr if should_stop() is true before receiving a result
      // note: if one error is received, it will stop further processing and return error result
 -    server_task_result_ptr next(const std::function<bool()> & should_stop);
 +    server_task_result_ptr next(const std::function<bool()> & should_stop, std::chrono::milliseconds timeout = {});
- 
+
      struct batch_response {
          bool is_terminated = false; // if true, indicates that processing was stopped before all results were received
 --- a/tools/server/server-queue.cpp
@@ -77,12 +77,12 @@
 @@ -280,7 +280,7 @@
      }
  }
- 
+
 -void server_queue::start_loop(int64_t idle_sleep_ms) {
 +void server_queue::start_loop(int64_t idle_sleep_ms, const std::function<void()> & started) {
      running = true;
      time_last_task = ggml_time_ms();
- 
+
 @@ -290,6 +290,9 @@
      worker.busy     = false;
      worker.yielding = false;
@@ -90,22 +90,22 @@
 +    if (started) {
 +        started();
 +    }
- 
+
      constexpr auto max_wait_time = std::chrono::seconds(1);
      auto should_sleep = [&]() -> bool {
 @@ -452,8 +455,8 @@
      // should never reach here
  }
- 
+
 -server_task_result_ptr server_response::recv_with_timeout(const std::unordered_set<int> & id_tasks, int timeout) {
 -    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(timeout);
 +server_task_result_ptr server_response::recv_with_timeout(const std::unordered_set<int> & id_tasks, std::chrono::milliseconds timeout) {
 +    const auto deadline = std::chrono::steady_clock::now() + timeout;
      while (true) {
          std::unique_lock<std::mutex> lock(mutex_results);
- 
+
 @@ -553,9 +556,12 @@
- 
+
  // return nullptr if should_stop() is true before receiving a result
  // note: if one error is received, it will stop further processing and return error result
 -server_task_result_ptr server_response_reader::next(const std::function<bool()> & should_stop) {
@@ -134,64 +134,359 @@
 +++ b/tools/server/server-context.h
 @@ -73,7 +73,7 @@
      bool load_model(common_params & params);
- 
+
      // this function will block main thread until termination
 -    void start_loop();
 +    void start_loop(const std::function<void()> & started = {});
- 
+
      // terminate main loop (will unblock start_loop)
      void terminate();
 @@ -105,6 +105,7 @@
      server_routes(const common_params & params, server_context & ctx_server);
- 
+
      void init_routes();
 +    server_http_res_ptr voxt_transcriptions(const server_http_req & req, const std::atomic<bool> & stopping);
- 
+
      // note: this is not thread-safe and can only when ctx_http.is_ready is false
      void update_meta(const server_context & ctx_server) {
 --- a/tools/server/server-task.h
 +++ b/tools/server/server-task.h
-@@ -81,6 +81,11 @@
+@@ -81,6 +81,15 @@ struct task_params {
      bool return_tokens   = false;
      bool return_progress = false;
- 
+
 +    bool voxt_final = false;
++    std::string voxt_streaming_cache_mode; // empty retains the process defaults
++    int32_t voxt_preview_step = -1;
++    std::string voxt_preview_session;
++    bool voxt_preview_final = false;
 +    bool voxt_stop_on_loop = false;
 +    llama_token voxt_eos = LLAMA_TOKEN_NULL;
 +    llama_token voxt_eot = LLAMA_TOKEN_NULL;
 +
      int32_t sse_ping_interval = 30; // seconds between SSE comment pings while the stream stays silent, -1 disables
- 
+
      int32_t n_keep    =  0; // number of tokens to keep from initial prompt
 --- a/tools/server/server-common.h
 +++ b/tools/server/server-common.h
-@@ -447,6 +447,11 @@
-     uint64_t n_draft_tokens      = 0;
+@@ -274,6 +274,28 @@ public:
+
+     size_t get_common_prefix(const server_tokens & b) const;
+
++    void retain_asr_windows(mtmd_asr_cache * cache, size_t n_past) const {
++        for (const auto & entry : map_idx_to_media) {
++            if (entry.first >= n_past) {
++                break;
++            }
++            mtmd_asr_cache_retain(cache, entry.second.get());
++        }
++    }
++
++    bool identify_asr_windows(mtmd_context * ctx) {
++        bool complete = !map_idx_to_media.empty();
++        for (auto & entry : map_idx_to_media) {
++            if (!mtmd_identify_asr_window(ctx, entry.second.get())) {
++                complete = false;
++                break;
++            }
++        }
++        hashes.clear();
++        update_hashes();
++        return complete;
++    }
++
+     const std::vector<prefix_hash> & get_prefix_hashes() const { return hashes; }
+
+     // lower bound of get_common_prefix(), b is known only by its prefix hashes
+@@ -448,6 +470,25 @@ struct server_slot_stats {
      uint64_t n_draft_accepted    = 0;
      uint64_t n_draft_verif_steps = 0;
-+
+
++    int64_t voxt_audio_microseconds = 0;
++    int64_t voxt_kv_prepare_us = 0;
++    int64_t voxt_incremental_mel_us = 0;
++    mtmd_asr_mel_result voxt_mel = {};
++    bool voxt_incremental_mel_used = false;
++    bool voxt_incremental_mel_fallback = false;
++    uint64_t voxt_encoder_cache_hits = 0;
++    uint64_t voxt_encoder_cache_misses = 0;
++    uint64_t voxt_encoder_cache_eligible = 0;
++    int64_t voxt_encoder_cache_eligible_us = 0;
++    uint64_t voxt_encoder_cache_prefix_windows = 0;
++    uint64_t voxt_encoder_cache_prefix_tokens = 0;
++    uint64_t voxt_audio_htp_events = 0;
 +    int64_t voxt_draft_microseconds   = 0;
 +    int64_t voxt_verify_microseconds  = 0;
++    int32_t voxt_live_verify_rounds   = 0;
 +    int64_t voxt_context_microseconds = 0;
 +    std::vector<json> voxt_first_rounds;
- 
++
      // these are absolute timestamps (in us)
      // note: must be signed - they are subtracted before the later ones are set
+     int64_t t_start       = 0;
 --- a/tools/server/server-context.cpp
 +++ b/tools/server/server-context.cpp
-@@ -1,4 +1,8 @@
+@@ -1,4 +1,9 @@
  #include "server-context.h"
 +#include "generation.h"
++#include "verify_capture.h"
 +#include <charconv>
 +#include <cmath>
 +#include <cstring>
  #include <atomic>
  #include <thread>
  #include "base64.hpp"
-@@ -2207,7 +2211,17 @@
+@@ -264,7 +269,37 @@ struct server_batch {
+     }
+ };
+
++// Read once per process. Cache reuse takes precedence over exact profiling.
++static int voxt_encoder_cache_mode() {
++    static const int mode = [] {
++        auto enabled = [](const char * name) {
++            const char * value = std::getenv(name);
++            return value && std::strcmp(value, "1") == 0;
++        };
++        return enabled("VOXT_EXPERIMENTAL_ENCODER_CACHE") ? 2 : enabled("VOXT_PROFILE_ENCODER_CACHE") ? 1 : 0;
++    }();
++    return mode;
++}
++
++static bool voxt_target_kv_enabled() {
++    static const bool enabled = [] {
++        const char * value = std::getenv("VOXT_EXPERIMENTAL_TARGET_KV");
++        return value && std::strcmp(value, "1") == 0;
++    }();
++    return enabled;
++}
++
+ struct server_slot {
++    std::shared_ptr<mtmd_asr_cache> voxt_encoder_cache;
++    std::shared_ptr<mtmd_asr_mel_cache> voxt_mel_cache;
++    std::string voxt_cache_mode;
++    bool voxt_encoder_reuse = false;
++    bool voxt_mel_disabled = false; // a reference mismatch disables this slot's frontend shortcut
++    bool voxt_preview_completed = false;
++    std::string voxt_preview_session;
++    int32_t voxt_preview_step = -1;
++    bool voxt_kv_ready = false;
++
+     int id;
+
+     llama_context * ctx_tgt = nullptr;
+@@ -668,6 +703,47 @@ struct server_slot {
+         prompt.tokens.insert(spec_draft);
+     }
+
++    void clear_voxt_preview() {
++        if (voxt_kv_ready) {
++            prompt_clear(); // drops both Target and Draft KV
++        }
++        voxt_encoder_cache.reset();
++        voxt_mel_cache.reset();
++        voxt_preview_session.clear();
++        voxt_cache_mode.clear();
++        voxt_preview_step = -1;
++        voxt_kv_ready = false;
++        voxt_encoder_reuse = false;
++    }
++
++    void prepare_voxt_mel(server_task & request) {
++        stats.voxt_incremental_mel_fallback = true;
++        if (voxt_mel_disabled) {
++            return;
++        }
++        const auto start = ggml_time_us();
++        static const bool verify = [] {
++            const char * value = std::getenv("VOXT_VERIFY_INCREMENTAL_MEL");
++            return value && std::strcmp(value, "1") == 0;
++        }();
++        if (!voxt_mel_cache) {
++            voxt_mel_cache.reset(mtmd_asr_mel_cache_init(), mtmd_asr_mel_cache_free);
++        }
++        for (size_t i = 0; i < request.tokens.size(); ++i) {
++            if (request.tokens[i] == LLAMA_TOKEN_NULL) {
++                stats.voxt_incremental_mel_used = mtmd_asr_prepare_mel(mctx, request.tokens.find_chunk(i).get(),
++                        voxt_mel_cache.get(), verify, &stats.voxt_mel);
++                break;
++            }
++        }
++        stats.voxt_incremental_mel_us = ggml_time_us() - start;
++        stats.voxt_incremental_mel_fallback = !stats.voxt_incremental_mel_used;
++        if (stats.voxt_incremental_mel_fallback) {
++            voxt_mel_cache.reset();
++            voxt_mel_disabled = stats.voxt_mel.mismatch;
++        }
++    }
++
+     void release() {
+         if (is_processing()) {
+             GGML_ASSERT(task);
+@@ -689,6 +765,9 @@ struct server_slot {
+                 prompt_clear();
+             }
+
++            if (task->params.voxt_preview_final || !voxt_preview_completed) {
++                clear_voxt_preview();
++            }
+             callback_on_reset(*this);
+
+             reset();
+@@ -883,9 +962,31 @@ struct server_slot {
+     }
+ };
+
++struct voxt_audio_measurement {
++    int64_t us = 0;
++    uint64_t htp_events = 0;
++    mtmd_asr_cache_result cache = {};
++
++    void add_to(server_slot_stats & stats) const {
++        stats.voxt_audio_microseconds += us;
++        stats.voxt_audio_htp_events += htp_events;
++        if (cache.compared) {
++            const auto seen = stats.voxt_encoder_cache_hits + stats.voxt_encoder_cache_misses;
++            if (cache.eligible && stats.voxt_encoder_cache_prefix_windows == seen) {
++                ++stats.voxt_encoder_cache_prefix_windows;
++                stats.voxt_encoder_cache_prefix_tokens += cache.n_tokens;
++            }
++            stats.voxt_encoder_cache_hits += cache.reused;
++            stats.voxt_encoder_cache_misses += !cache.reused;
++            stats.voxt_encoder_cache_eligible += cache.eligible;
++            stats.voxt_encoder_cache_eligible_us += cache.eligible_us;
++        }
++    }
++};
++
+ // encode the mtmd chunk at idx, batched with as many of the next chunks as possible
+ // returns 0 on success
+-static int encode_mtmd_chunk(const server_slot & slot, mtmd::batch_ptr & mbatch, size_t idx) {
++static int encode_mtmd_chunk(const server_slot & slot, mtmd::batch_ptr & mbatch, size_t idx, voxt_audio_measurement & audio) {
+     const auto & mctx = slot.mctx;
+     const auto & input_tokens = slot.task->tokens;
+     const auto & chunk = input_tokens.find_chunk(idx);
+@@ -912,7 +1013,29 @@ static int encode_mtmd_chunk(const server_slot & slot, mtmd::batch_ptr & mbatch,
+     // TODO @ngxson : move this log line to debug when it become more stable
+     SLT_TRC(slot, "encoding mtmd batch from idx = %zu, n_chunks = %d\n", idx, n_added);
+
+-    res = mtmd_batch_encode(mbatch.get());
++    // Read the host-side HTP profiler on either side of the synchronous encoder.
++    // This ASR server runs a single slot, so Target and Draft cannot overlap this window.
++    const bool trace_audio = slot.task->params.voxt_final && voxt_trace_enabled();
++    using count_fn = uint64_t (*)();
++    count_fn count_ops = nullptr;
++    if (trace_audio) {
++        if (auto dev = ggml_backend_dev_by_name("HTP0")) {
++            count_ops = reinterpret_cast<count_fn>(ggml_backend_reg_get_proc_address(
++                ggml_backend_dev_backend_reg(dev), "voxt_htp0_profiled_ops"));
++        }
++    }
++    const uint64_t ops_before = count_ops ? count_ops() : 0;
++    const bool measure_audio = slot.task->params.voxt_final;
++    const int64_t start_us = measure_audio ? ggml_time_us() : 0;
++    res = slot.voxt_encoder_cache
++        ? mtmd_batch_encode_asr_cached(mbatch.get(), slot.voxt_encoder_cache.get(), slot.voxt_encoder_reuse, &audio.cache)
++        : mtmd_batch_encode(mbatch.get());
++    if (measure_audio && res == 0) {
++        audio.us = ggml_time_us() - start_us;
++        if (count_ops) {
++            audio.htp_events = count_ops() - ops_before;
++        }
++    }
+     if (res != 0) {
+         SLT_ERR(slot, "failed to encode mtmd batch for chunk idx = %zu, res = %d\n", idx, res);
+         return -1;
+@@ -926,7 +1049,7 @@ static int encode_mtmd_chunk(const server_slot & slot, mtmd::batch_ptr & mbatch,
+ // note: this is not a member of server_slot because we want to run it inside yield_to_queue
+ //       slot is passed as const to avoid accidental modification of the slot state
+ //       some pointers are allowed to be used, they are not used by to_json()
+-static int process_mtmd_chunk(const server_slot & slot, mtmd::batch_ptr & mbatch, size_t idx, size_t & n_tokens_out) {
++static int process_mtmd_chunk(const server_slot & slot, mtmd::batch_ptr & mbatch, size_t idx, size_t & n_tokens_out, voxt_audio_measurement & audio) {
+     GGML_ASSERT(slot.mctx);
+     const auto & mctx = slot.mctx;
+     const auto & input_tokens = slot.task->tokens;
+@@ -993,7 +1116,7 @@ static int process_mtmd_chunk(const server_slot & slot, mtmd::batch_ptr & mbatch
+
+     // otherwise, the batch is either uninitialized or is used up
+     // we need to create & encode a new batch
+-    if (encode_mtmd_chunk(slot, mbatch, idx) != 0) {
++    if (encode_mtmd_chunk(slot, mbatch, idx, audio) != 0) {
+         return -1;
+     }
+
+@@ -1093,6 +1216,7 @@ private:
+     // use server_context methods instead
+
+     common_params params_base;
++    voxt_verify_capture voxt_capture;
+
+     // note: keep these alive - they determine the lifetime of the model, context, etc.
+     common_init_result_ptr llama_init;
+@@ -1323,6 +1447,7 @@ private:
+             params_base.load_progress_callback_user_data = &load_progress_text;
+         }
+
++        voxt_capture.configure(params_base);
+         llama_init = common_init_from_params(params_base);
+
+         model_tgt = llama_init->model();
+@@ -2051,6 +2176,52 @@ private:
+         // the per-request limit takes priority over the global one
+         slot.n_predict_max = task.params.n_predict != -1 ? task.params.n_predict : params_base.n_predict;
+
++        slot.voxt_preview_completed = false;
++        const auto & p = task.params;
++        const auto & mode = p.voxt_streaming_cache_mode;
++        const bool explicit_reuse = mode == "basic" || mode == "enhanced";
++        const int encoder = mode.empty() ? voxt_encoder_cache_mode() : (explicit_reuse ? 2 : 0);
++        const bool kv_enabled = mode.empty() ? voxt_target_kv_enabled() : explicit_reuse;
++        const bool preview = slot.mctx && p.voxt_final && p.voxt_preview_step >= 0 && !p.voxt_preview_session.empty();
++        const bool continuing = preview && slot.voxt_cache_mode == mode && slot.voxt_preview_session == p.voxt_preview_session &&
++                                p.voxt_preview_step > slot.voxt_preview_step;
++        if (!continuing) {
++            slot.clear_voxt_preview();
++        }
++        if (mode == "enhanced" && p.voxt_preview_step >= 0) {
++            if (preview) {
++                slot.prepare_voxt_mel(task);
++            } else {
++                slot.stats.voxt_incremental_mel_fallback = true;
++            }
++        }
++        if (preview && (encoder || kv_enabled)) {
++            slot.voxt_encoder_reuse = encoder == 2;
++            if (encoder) {
++                if (slot.voxt_encoder_cache) {
++                    mtmd_asr_cache_advance(slot.voxt_encoder_cache.get());
++                } else {
++                    slot.voxt_encoder_cache.reset(mtmd_asr_cache_init(slot.mctx), mtmd_asr_cache_free);
++                }
++            }
++            // The pinned Qwen3-ASR Target and DFlash use full-attention KV.
++            // Upstream truncates both via slot.mem.seq_rm, keeping the Draft KV
++            // that was populated from the exact Target features at those positions.
++            const bool kv_supported = ctx_tgt_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_PART &&
++                    llama_model_n_swa(model_tgt) == 0 && (!ctx_dft ||
++                    (ctx_dft_seq_rm_type == COMMON_CONTEXT_SEQ_RM_TYPE_PART && llama_model_n_swa(model_dft) == 0 &&
++                     llama_model_dflash_variant(model_dft) == LLAMA_DFLASH_VARIANT_DFLASH));
++            if (kv_enabled && kv_supported) {
++                const auto start_us = ggml_time_us();
++                const bool complete = task.tokens.identify_asr_windows(slot.mctx);
++                slot.stats.voxt_kv_prepare_us = ggml_time_us() - start_us;
++                task.params.cache_prompt = complete && slot.voxt_kv_ready && continuing;
++                slot.voxt_kv_ready = complete;
++            }
++            slot.voxt_cache_mode = mode;
++            slot.voxt_preview_session = p.voxt_preview_session;
++            slot.voxt_preview_step = p.voxt_preview_step;
++        }
+         slot.task = std::make_unique<const server_task>(std::move(task));
+
+         if (slot.task->type == SERVER_TASK_TYPE_TTS) {
+@@ -2207,7 +2378,17 @@ private:
              }
          }
- 
+
 -        if (llama_vocab_is_eog(vocab, result.tok)) {
 +        const auto & task_params = slot.task->params;
 +        const bool terminal = task_params.voxt_final
@@ -206,9 +501,17 @@
 +        if (terminal) {
              slot.stop           = STOP_TYPE_EOS;
              slot.has_next_token = false;
- 
-@@ -3879,9 +3893,20 @@
- 
+
+@@ -2357,6 +2538,7 @@ private:
+     }
+
+     void send_final_response(server_slot & slot) {
++        slot.voxt_preview_completed = true;
+         auto res = std::make_unique<server_task_result_cmpl_final>();
+
+         res->id      = slot.task->id;
+@@ -3879,9 +4061,20 @@ private:
+
          // generate the actual drafts (if any)
          if (!drafting.empty()) {
 +            const bool profile = voxt_profile_enabled() && drafting.size() == 1 &&
@@ -226,48 +529,112 @@
 +                drafting.front()->stats.voxt_draft_microseconds += draft_microseconds;
 +            }
          }
- 
+
          // make checkpoints if needed
-@@ -4644,11 +4669,22 @@
- 
+@@ -4264,6 +4457,9 @@ private:
+                             SLT_WRN(slot, "n_past was set to %d\n", n_past);
+                         }
+
++                        if (n_past > 0 && slot.voxt_kv_ready && slot.voxt_encoder_cache) {
++                            input_tokens.retain_asr_windows(slot.voxt_encoder_cache.get(), n_past);
++                        }
+                         slot.stats.n_prompt_cached    = n_past;
+                         slot.stats.n_prompt_processed = 0;
+
+@@ -4375,9 +4571,11 @@ private:
+                         // encode on the worker thread, so we can still handle metrics tasks
+                         size_t n_tokens_out = 0;
+                         int32_t res = 0;
++                        voxt_audio_measurement audio;
+                         queue_tasks.yield_to_queue([&]() {
+-                            res = process_mtmd_chunk(slot, slot.mbatch, cur_token_idx, n_tokens_out);
++                            res = process_mtmd_chunk(slot, slot.mbatch, cur_token_idx, n_tokens_out, audio);
+                         });
++                        audio.add_to(slot.stats);
+
+                         if (res != 0) {
+                             SLT_ERR(slot, "failed to process mtmd chunk, res = %d\n", res);
+@@ -4588,9 +4786,11 @@ private:
+             if (!embd) {
+                 // encode on the worker thread, so we can still handle metrics tasks
+                 int32_t res = 0;
++                voxt_audio_measurement audio;
+                 queue_tasks.yield_to_queue([&]() {
+-                    res = encode_mtmd_chunk(slot, slot.mbatch, cur_token_idx);
++                    res = encode_mtmd_chunk(slot, slot.mbatch, cur_token_idx, audio);
+                 });
++                audio.add_to(slot.stats);
+                 embd = res == 0 ? mtmd_batch_get_output_embd(slot.mbatch.get(), chunk.get()) : nullptr;
+             }
+
+@@ -4644,11 +4844,50 @@ private:
+
          // yield to the queue, so we can still handle metrics tasks while decoding
          // note: the sync is done here too, so that the wait is also covered by the yield
++        const bool voxt_profile = voxt_profile_enabled();
 +        server_slot * voxt_verify_slot = nullptr;
-+        if (voxt_profile_enabled() && slots.size() == 1) {
++        const bool voxt_live_verify = [] {
++            const char * directory = std::getenv("VOXT_QNN_VERIFY_DIR");
++            return directory && *directory;
++        }();
++        if ((voxt_profile || voxt_capture.enabled() || voxt_live_verify) && slots.size() == 1) {
 +            auto & slot = slots.front();
 +            if (slot.task && slot.task->params.voxt_final && !slot.spec_i_batch.empty()) {
 +                voxt_verify_slot = &slot;
 +            }
 +        }
++        const bool full_verify = voxt_verify_slot &&
++            batch.view.size() == voxt_verify_capture::positions &&
++            voxt_verify_slot->spec_i_batch.size() == voxt_verify_capture::positions &&
++            voxt_verify_slot->spec_i_batch.front() == off;
++        const bool capture = voxt_capture.enabled() && full_verify;
          int ret = 0;
          queue_tasks.yield_to_queue([&]() {
-+            const int64_t start = voxt_verify_slot ? ggml_time_us() : 0;
++            const int64_t start = voxt_profile && voxt_verify_slot ? ggml_time_us() : 0;
++            if (capture) {
++                voxt_capture.begin();
++            }
++            struct verification_scope {
++                explicit verification_scope(bool active) { llama_voxt_verify_active(active); }
++                ~verification_scope() { llama_voxt_verify_active(false); }
++            } verify_on_htp(voxt_live_verify && full_verify);
              ret = llama_process(ctx_tgt, LLAMA_PROCESS_TYPE_DECODE, batch.view.get());
              if (ret == 0 && has_output) {
                  llama_synchronize(ctx_tgt);
-+                if (voxt_verify_slot) {
++                if (voxt_live_verify && full_verify) {
++                    voxt_verify_slot->stats.voxt_live_verify_rounds++;
++                }
++                if (voxt_profile && voxt_verify_slot) {
 +                    voxt_verify_slot->stats.voxt_verify_microseconds += ggml_time_us() - start;
 +                }
++            }
++            if (capture) {
++                std::array<int, voxt_verify_capture::positions> tokens, positions;
++                for (int i = 0; i < voxt_verify_capture::positions; ++i) {
++                    tokens[i] = batch.tokens[off + i].token;
++                    positions[i] = batch.tokens[off + i].pos[0];
++                }
++                voxt_capture.finish(ret == 0, tokens, positions);
              }
          });
- 
-@@ -4711,7 +4747,12 @@
+
+@@ -4711,7 +4950,12 @@ private:
          if (spec) {
              bool ok = true;
              queue_tasks.yield_to_queue([&]() {
-+                const int64_t start = voxt_verify_slot ? ggml_time_us() : 0;
++                const int64_t start = voxt_profile && voxt_verify_slot ? ggml_time_us() : 0;
                  ok = common_speculative_process(spec.get(), batch.view);
-+                if (voxt_verify_slot && ctx_dft) {
++                if (voxt_profile && voxt_verify_slot && ctx_dft) {
 +                    llama_synchronize(ctx_dft);
 +                    voxt_verify_slot->stats.voxt_context_microseconds += ggml_time_us() - start;
 +                }
              });
- 
+
              if (!ok) {
-@@ -4953,6 +4994,14 @@
+@@ -4953,6 +5197,14 @@ private:
                      SLT_INF(slot, "accepted %2zu/%2zu draft tokens\n", accepted.size() - 1, n_draft);
                  }
- 
+
 +                if (slot.task->params.voxt_final && voxt_trace_enabled() &&
 +                    slot.stats.voxt_first_rounds.size() < 3) {
 +                    slot.stats.voxt_first_rounds.push_back({
@@ -277,26 +644,836 @@
 +                    });
 +                }
                  common_speculative_accept(spec.get(), slot.id, accepted.size() - 1);
- 
+
                  slot.spec_draft = std::move(accepted);
-@@ -5156,9 +5205,9 @@
+@@ -5156,9 +5408,9 @@ bool server_context::load_model(common_params & params) {
      return impl->load_model(params);
  }
- 
+
 -void server_context::start_loop() {
 +void server_context::start_loop(const std::function<void()> & started) {
      auto & params = impl->params_base;
 -    impl->queue_tasks.start_loop(params.sleep_idle_seconds * 1000);
 +    impl->queue_tasks.start_loop(params.sleep_idle_seconds * 1000, started);
  }
- 
+
  void server_context::terminate() {
-@@ -5271,6 +5320,8 @@
- //
+@@ -5272,6 +5524,8 @@ void server_context::set_video_decoder(const mtmd_helper_video_decoder * decoder
  // server_routes
  //
-+
+
 +#include "transcriptions.inc"
- 
++
  std::unique_ptr<server_res_generator> server_routes::handle_completions_impl(
              const server_http_req & req,
+             server_task_type type,
+--- a/ggml/src/ggml-opencl/ggml-opencl.cpp
++++ b/ggml/src/ggml-opencl/ggml-opencl.cpp
+@@ -481,6 +481,8 @@
+     std::regex *opfilter = nullptr; // regex of ops to not claim
+     std::string opfilter_str = ""; // regex string for opfilter
+     size_t global_mem_size = 0;
++    size_t max_alloc_size = 0;
++    cl_uint alignment = 0;
+ };
+
+ // Lazily-compiled flash-attention kernels and their per-(dk,dv) tile metadata.
+@@ -9254,6 +9256,16 @@
+
+     clGetDeviceInfo(dev_ctx->device, CL_DEVICE_GLOBAL_MEM_SIZE, sizeof(size_t), &dev_ctx->global_mem_size, NULL);
+
++    // Buffer sizing can run before a command queue or its backend context exists.
++    cl_uint base_align_in_bits;
++    CL_CHECK(clGetDeviceInfo(dev_ctx->device, CL_DEVICE_MEM_BASE_ADDR_ALIGN, sizeof(base_align_in_bits), &base_align_in_bits, NULL));
++    GGML_ASSERT(base_align_in_bits > 0 && base_align_in_bits % 8u == 0);
++    dev_ctx->alignment = base_align_in_bits / 8u;
++
++    cl_ulong max_alloc_size;
++    CL_CHECK(clGetDeviceInfo(dev_ctx->device, CL_DEVICE_MAX_MEM_ALLOC_SIZE, sizeof(max_alloc_size), &max_alloc_size, NULL));
++    dev_ctx->max_alloc_size = static_cast<size_t>(std::min<cl_ulong>(max_alloc_size, SIZE_MAX));
++
+     const char * str_opfilter = getenv("GGML_OPENCL_OPFILTER");
+     if (str_opfilter) {
+         dev_ctx->opfilter_str = str_opfilter;
+@@ -9359,14 +9371,10 @@
+     backend_ctx->has_integer_dot =
+         strstr(ext_buffer.data(), "cl_khr_integer_dot_product") != NULL;
+
+-    cl_uint base_align_in_bits;
+-    CL_CHECK(clGetDeviceInfo(device, CL_DEVICE_MEM_BASE_ADDR_ALIGN, sizeof(cl_uint), &base_align_in_bits, NULL));
+-    GGML_ASSERT(base_align_in_bits % 8u == 0);
+-    backend_ctx->alignment = base_align_in_bits / 8u;
+-
++    backend_ctx->alignment = dev_ctx->alignment;
+     backend_ctx->global_mem_size = dev_ctx->global_mem_size;
+-
+-    CL_CHECK(clGetDeviceInfo(device, CL_DEVICE_MAX_MEM_ALLOC_SIZE, sizeof(size_t), &backend_ctx->max_alloc_size, NULL));
++    backend_ctx->max_alloc_size = dev_ctx->max_alloc_size;
++
+     CL_CHECK(clGetDeviceInfo(device, CL_DEVICE_IMAGE_MAX_BUFFER_SIZE, sizeof(size_t), &backend_ctx->image_max_buffer_size, NULL));
+     CL_CHECK(clGetDeviceInfo(device, CL_DEVICE_IMAGE2D_MAX_WIDTH, sizeof(size_t), &backend_ctx->image2d_max_width, NULL));
+     CL_CHECK(clGetDeviceInfo(device, CL_DEVICE_IMAGE2D_MAX_HEIGHT, sizeof(size_t), &backend_ctx->image2d_max_height, NULL));
+@@ -17846,16 +17854,12 @@
+
+ static size_t ggml_backend_opencl_buffer_type_get_alignment(ggml_backend_buffer_type_t buffer_type) {
+     ggml_backend_opencl_device_context * dev_ctx = (ggml_backend_opencl_device_context *) buffer_type->device->context;
+-    return dev_ctx->backend_ctx->alignment;
++    return dev_ctx->alignment;
+ }
+
+ static size_t ggml_backend_opencl_buffer_type_get_max_size(ggml_backend_buffer_type_t buffer_type) {
+-    static size_t max_size = -1;
+-    if (max_size == (size_t)-1) {
+-        ggml_backend_opencl_device_context * dev_ctx = (ggml_backend_opencl_device_context *) buffer_type->device->context;
+-        max_size = dev_ctx->backend_ctx->max_alloc_size;
+-    }
+-    return max_size;
++    ggml_backend_opencl_device_context * dev_ctx = (ggml_backend_opencl_device_context *) buffer_type->device->context;
++    return dev_ctx->max_alloc_size;
+ }
+
+ static bool ggml_backend_opencl_buffer_type_supports_backend(ggml_backend_buffer_type_t buft, ggml_backend_t backend) {
+@@ -17876,7 +17880,7 @@
+     // carve slack: at most 5 components (q5_K), i.e. 4 aligned gaps.
+     if (ggml_is_quantized(tensor->type)) {
+         ggml_backend_opencl_device_context * dev_ctx = (ggml_backend_opencl_device_context *) buft->device->context;
+-        size += 4 * dev_ctx->backend_ctx->alignment;
++        size += 4 * dev_ctx->alignment;
+     }
+ #endif // GGML_OPENCL_SOA_Q
+     return size;
+diff --git a/src/CMakeLists.txt b/src/CMakeLists.txt
+--- a/src/CMakeLists.txt
++++ b/src/CMakeLists.txt
+@@ -67,6 +67,13 @@
+
+ target_include_directories(llama PRIVATE . ${CMAKE_CURRENT_BINARY_DIR})
+ target_include_directories(llama PUBLIC ../include)
++if (LLAMA_VOXT_SOURCE)
++    target_include_directories(llama PRIVATE "${LLAMA_VOXT_SOURCE}")
++    target_compile_definitions(llama PRIVATE LLAMA_VOXT_LIVE_VERIFY)
++    if (WIN32)
++        target_link_libraries(llama PRIVATE ws2_32)
++    endif()
++endif()
+ target_compile_features   (llama PRIVATE cxx_std_17) # don't bump
+
+ find_package(Threads REQUIRED)
+diff --git a/include/llama.h b/include/llama.h
+--- a/include/llama.h
++++ b/include/llama.h
+@@ -1132,6 +1132,8 @@
+     // This is automatically done when using one of the functions below to obtain the computation results
+     // and is not necessary to call it explicitly in most cases
+     LLAMA_API void llama_synchronize(struct llama_context * ctx);
++    // Scoped to the thread running a Voxt DFlash verification batch.
++    LLAMA_API void llama_voxt_verify_active(bool active);
+
+     // Token logits obtained from the last call to llama_decode()
+     // The logits for which llama_batch.logits[i] != 0 are stored contiguously
+diff --git a/src/llama-context.cpp b/src/llama-context.cpp
+--- a/src/llama-context.cpp
++++ b/src/llama-context.cpp
+@@ -22,6 +22,19 @@
+ #include <stdexcept>
+ #include <string>
+ #include <unordered_map>
++
++#ifdef LLAMA_VOXT_LIVE_VERIFY
++#include "live_verify.h"
++static thread_local bool voxt_verify_active = false;
++#endif
++
++void llama_voxt_verify_active(bool active) {
++#ifdef LLAMA_VOXT_LIVE_VERIFY
++    voxt_verify_active = active;
++#else
++    GGML_UNUSED(active);
++#endif
++}
+
+ //
+ // llama_context
+@@ -1871,6 +1884,24 @@
+         //LLAMA_LOG_INFO("graph set inputs time: %.3f ms\n", (ggml_time_us() - t_start_us)/1000.0);
+     }
+
++#ifdef LLAMA_VOXT_LIVE_VERIFY
++    if (voxt_verify_active) {
++        try {
++            voxt_live::require(model.arch == LLM_ARCH_QWEN3VL && model.hparams.n_layer() == voxt_live::layers &&
++                ubatch.n_tokens == voxt_live::rows && ubatch.n_seqs_unq == 1 && ubatch.token && !ubatch.is_mixed() &&
++                n_outputs == voxt_live::rows && !cparams.embeddings && !cparams.embeddings_layer_inp_dev &&
++                sampling.samplers.empty(), "unsupported live verification batch or context");
++            ggml_backend_sched_synchronize(sched.get());
++            voxt_live::verify(res, ubatch);
++            ret = GGML_STATUS_SUCCESS;
++            return res;
++        } catch (const std::exception & error) {
++            LLAMA_LOG_ERROR("voxt: live Target verification failed: %s\n", error.what());
++            ret = GGML_STATUS_FAILED;
++            return nullptr;
++        }
++    }
++#endif
+     const auto status = graph_compute(res->get_gf(), ubatch.n_tokens > 1);
+     if (status != GGML_STATUS_SUCCESS) {
+         LLAMA_LOG_ERROR("%s: failed to compute graph, compute status: %d\n", __func__, status);
+--- a/ggml/src/ggml-hexagon/CMakeLists.txt
++++ b/ggml/src/ggml-hexagon/CMakeLists.txt
+@@ -19,7 +19,7 @@
+
+ message(STATUS "hexagon: using ${HEXAGON_SDK_ROOT} and ${HEXAGON_TOOLS_ROOT} for building libggml-htp skels")
+
+-include(${HEXAGON_SDK_ROOT}/build/cmake/hexagon_fun.cmake)
++include("${CMAKE_CURRENT_LIST_DIR}/hexagon-sdk.cmake")
+ include(ExternalProject)
+ find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+@@ -38,6 +38,10 @@
+     ${CMAKE_CURRENT_BINARY_DIR})
+ target_include_directories(htp_iface PRIVATE
+     ${HEXAGON_SDK_ROOT}/incs/stddef)
++
++if (ggml_hexagon_wos_include_dir)
++    target_include_directories(htp_iface PUBLIC "${ggml_hexagon_wos_include_dir}")
++endif()
+
+ build_idl(htp/htp_iface.idl htp_iface)
+
+@@ -69,6 +73,11 @@
+ if (WIN32)
+     # some clang-cl drivers do not predefine ARM64 macros for winnt.h
+     target_compile_definitions(${TARGET_NAME} PRIVATE _M_ARM64=1 _ARM64_=1)
++    if (NOT BUILD_SHARED_LIBS)
++        # Both the generated stub and GGML call the in-process FastRPC wrappers.
++        target_compile_definitions(htp_iface PRIVATE STATIC_LIB)
++        target_compile_definitions(${TARGET_NAME} PRIVATE STATIC_LIB)
++    endif()
+ endif()
+
+ target_link_libraries(${TARGET_NAME} PRIVATE htp_iface)
+--- a/ggml/src/ggml-hexagon/htp/CMakeLists.txt
++++ b/ggml/src/ggml-hexagon/htp/CMakeLists.txt
+@@ -1,7 +1,7 @@
+ cmake_minimum_required(VERSION 3.22.2)
+ project(ggml-htp C CXX ASM)
+
+-include(${HEXAGON_SDK_ROOT}/build/cmake/hexagon_fun.cmake)
++include("${CMAKE_CURRENT_LIST_DIR}/../hexagon-sdk.cmake")
+
+ include_directories(
+     ${HEXAGON_SDK_ROOT}/incs
+--- /dev/null
++++ b/ggml/src/ggml-hexagon/hexagon-sdk.cmake
+@@ -0,0 +1,45 @@
++set(ggml_hexagon_sdk_functions "${HEXAGON_SDK_ROOT}/build/cmake/hexagon_fun.cmake")
++if (CMAKE_HOST_WIN32 OR CMAKE_SYSTEM_NAME STREQUAL "Windows")
++    # Match the Windows Community Edition repack when the SDK lacks the WoS add-on.
++    # https://github.com/snapdragon-toolchain/hexagon-sdk/blob/v6.7.0.0/patches/wos-patch
++    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${ggml_hexagon_sdk_functions}")
++    file(READ "${ggml_hexagon_sdk_functions}" sdk_functions)
++    set(original_sdk_functions "${sdk_functions}")
++    if (CMAKE_SYSTEM_NAME STREQUAL "Windows" AND
++        NOT EXISTS "${HEXAGON_SDK_ROOT}/addons/wos/build/cmake/windows_fun.cmake")
++        string(REPLACE
++            [=[include(${HEXAGON_SDK_ROOT}/addons/wos/build/cmake/windows_fun.cmake)]=]
++            "set(ASYNC_RPC_SUPPORTED 1)\n    set(DSP_QUEUE_SUPPORTED 1)"
++            sdk_functions "${sdk_functions}")
++    endif()
++
++    # The Qualcomm ZIP can keep qaic in WinNT. The repack places it in bin.
++    set(qaic_dir "${HEXAGON_SDK_ROOT}/ipc/fastrpc/qaic")
++    if (NOT EXISTS "${qaic_dir}/bin/qaic.exe" AND EXISTS "${qaic_dir}/WinNT/qaic.exe")
++        string(REPLACE [=[${proj-qaic_src}/bin/qaic"]=] [=[${proj-qaic_src}/WinNT/qaic.exe"]=]
++            sdk_functions "${sdk_functions}")
++    endif()
++
++    if (NOT sdk_functions STREQUAL original_sdk_functions)
++        set(ggml_hexagon_sdk_functions "${CMAKE_CURRENT_BINARY_DIR}/hexagon-sdk/hexagon_fun.cmake")
++        file(WRITE "${ggml_hexagon_sdk_functions}" "${sdk_functions}")
++        message(STATUS "hexagon: applied Windows SDK CMake compatibility in the build directory")
++    endif()
++
++    # The optional add-on header declares FastRPC function pointers. GGML
++    # loads those entry points itself, as in the Windows SDK repack.
++    if (CMAKE_SYSTEM_NAME STREQUAL "Windows" AND
++        EXISTS "${HEXAGON_SDK_ROOT}/incs/remote.h" AND
++        NOT EXISTS "${HEXAGON_SDK_ROOT}/incs/remote_wos_ext.h")
++        file(STRINGS "${HEXAGON_SDK_ROOT}/incs/remote.h" sdk_wos_include
++            REGEX "^[ 	]*#[ 	]*include[ 	]+\"remote_wos_ext[.]h\"")
++        if (sdk_wos_include)
++            set(ggml_hexagon_wos_include_dir "${CMAKE_CURRENT_BINARY_DIR}/hexagon-sdk/include")
++            file(WRITE "${ggml_hexagon_wos_include_dir}/remote_wos_ext.h"
++                "// Optional Windows SDK add-on declarations are unused by GGML.\n")
++            message(STATUS "hexagon: supplied optional Windows SDK header in the build directory")
++        endif()
++    endif()
++endif()
++
++include("${ggml_hexagon_sdk_functions}")
+--- a/ggml/src/ggml-hexagon/htp-drv.h
++++ b/ggml/src/ggml-hexagon/htp-drv.h
+@@ -13,7 +13,9 @@
+ #include <remote.h>
+ #include <dspqueue.h>
+
+-#if defined(_WIN32) && !defined(__MINGW32__)
++#if !defined(GGML_BACKEND_SHARED)
++#    define HTPDRV_API extern
++#elif defined(_WIN32) && !defined(__MINGW32__)
+ #    ifdef GGML_BACKEND_BUILD
+ #        define HTPDRV_API __declspec(dllexport) extern
+ #    else
+--- a/ggml/src/ggml-backend.cpp
++++ b/ggml/src/ggml-backend.cpp
+@@ -839,3 +839,9 @@
++    static const bool trace = getenv("VOXT_TRACE_INTERDEVICE_COPY") != nullptr;
++    const char * from = trace ? ggml_backend_buffer_name(src->buffer) : "";
++    const char * to   = trace ? ggml_backend_buffer_name(dst->buffer) : "";
++    const bool cross = trace && ((strstr(from, "HTP") && strstr(to, "OpenCL")) ||
++                                 (strstr(to, "HTP") && strstr(from, "OpenCL")));
++    const int64_t start = cross ? ggml_time_us() : 0;
+     if (ggml_backend_buffer_is_host(src->buffer)) {
+         ggml_backend_tensor_set(dst, src->data, 0, ggml_nbytes(src));
+     } else if (ggml_backend_buffer_is_host(dst->buffer)) {
+@@ -849,5 +855,9 @@
+         ggml_backend_tensor_get(src, data, 0, nbytes);
+         ggml_backend_tensor_set(dst, data, 0, nbytes);
+         free(data);
++    }
++    if (cross) {
++        fprintf(stderr, "voxt: sync GPU/HTP copy %zu bytes %lld us\n", ggml_nbytes(src),
++                (long long) (ggml_time_us() - start));
+     }
+ }
+--- a/ggml/src/ggml-hexagon/ggml-hexagon.cpp
++++ b/ggml/src/ggml-hexagon/ggml-hexagon.cpp
+@@ -218,11 +218,20 @@
+     }
+ }
+
++static std::atomic<uint64_t> voxt_htp0_ops{0};
++
++static uint64_t voxt_htp0_profiled_ops() {
++    return voxt_htp0_ops.load(std::memory_order_relaxed);
++}
++
+ static void ggml_hexagon_dump_op_prof(const char * sess_name, const htp_opnode & node, const htp_prof_desc & pd) {
+     if (!opt_profile) return;
+
+     uint32_t op_usec = pd.usecs;
+     uint32_t op_cycles = pd.cycles_stop - pd.cycles_start;
++    if (op_cycles && strcmp(sess_name, "HTP0") == 0) {
++        voxt_htp0_ops.fetch_add(1, std::memory_order_relaxed);
++    }
+     const uint32_t * pmu = pd.pmu;
+
+     char pmu_str[256] = "";
+@@ -3373,6 +3382,9 @@
+
+ static void * ggml_backend_hexagon_get_proc_address(ggml_backend_reg_t reg, const char * name) {
+     GGML_UNUSED(reg);
++    if (strcmp(name, "voxt_htp0_profiled_ops") == 0) {
++        return (void *) voxt_htp0_profiled_ops;
++    }
+     if (strcmp(name, "ggml_backend_split_buffer_type") == 0) {
+         return (void *) ggml_backend_hexagon_split_buffer_type;
+     }
+--- a/tools/mtmd/models/qwen3a.cpp
++++ b/tools/mtmd/models/qwen3a.cpp
+@@ -1,4 +1,7 @@
+ #include "models.h"
++
++#include <cstdlib>
++#include <cstring>
+
+ ggml_cgraph * mtmd_graph_qwen3a::build() {
+     // Ref implementation: https://github.com/QwenLM/Qwen3-ASR/blob/main/qwen_asr/core/transformers_backend/modeling_qwen3_asr.py
+@@ -27,17 +30,38 @@
+     // 3 x conv2d + gelu
+     {
+         // conv output [OW, OH, C_out, n_chunks]
+-        auto conv_block = [&](ggml_tensor * x, ggml_tensor * w, ggml_tensor * b) {
++        const char * layout = std::getenv("VOXT_AUDIO_CONV_LAYOUT");
++        const bool keep_layout = layout && std::strcmp(layout, "1") == 0;
++        auto conv_block = [&](ggml_tensor * x, ggml_tensor * w, ggml_tensor * b, int layer) {
++            if (keep_layout) {
++                // Same operands and order as ggml_conv_2d. Keep its matrix result in
++                // [OW, OH, N, OC] until the next IM2COL reads the channel and batch strides.
++                const ggml_type col_type = w->type == GGML_TYPE_BF16 ? GGML_TYPE_F32 : GGML_TYPE_F16;
++                ggml_tensor * cols = ggml_im2col(ctx0, w, x, 2, 2, 1, 1, 1, 1, true, col_type);
++                cb(cols, "voxt_conv_cols", layer);
++                const int64_t k = cols->ne[0];
++                const int64_t spatial = cols->ne[1] * cols->ne[2] * cols->ne[3];
++                ggml_tensor * product = ggml_mul_mat(ctx0,
++                    ggml_reshape_2d(ctx0, cols, k, spatial), ggml_reshape_2d(ctx0, w, k, w->ne[3]));
++                x = ggml_reshape_4d(ctx0, product, cols->ne[1], cols->ne[2], cols->ne[3], w->ne[3]);
++                if (b) {
++                    x = ggml_add(ctx0, x, ggml_reshape_4d(ctx0, b, 1, 1, 1, w->ne[3]));
++                }
++                x = ggml_gelu_erf(ctx0, x);
++                cb(x, "voxt_conv_layout_act", layer);
++                return ggml_permute(ctx0, x, 0, 1, 3, 2);
++            }
+             x = ggml_conv_2d(ctx0, w, x, 2, 2, 1, 1, 1, 1);
++            cb(x, "voxt_conv_pack", layer);
+             if (b) {
+                 x = ggml_add(ctx0, x, ggml_reshape_4d(ctx0, b, 1, 1, x->ne[2], 1));
+             }
+             return ggml_gelu_erf(ctx0, x);
+         };
+
+-        inp = conv_block(inp, model.conv2d_1_w, model.conv2d_1_b);
+-        inp = conv_block(inp, model.conv2d_2_w, model.conv2d_2_b);
+-        inp = conv_block(inp, model.conv2d_3_w, model.conv2d_3_b);
++        inp = conv_block(inp, model.conv2d_1_w, model.conv2d_1_b, 1);
++        inp = conv_block(inp, model.conv2d_2_w, model.conv2d_2_b, 2);
++        inp = conv_block(inp, model.conv2d_3_w, model.conv2d_3_b, 3);
+         // inp: [OW=13, OH=16, OC=480, n_chunks]
+         cb(inp, "after_conv_blocks", -1);
+     }
+@@ -64,9 +88,22 @@
+         ggml_tensor * pos_tmp = ggml_view_2d(ctx0, model.position_embeddings,
+             model.position_embeddings->ne[0], tokens_per_chunk,
+             model.position_embeddings->nb[1], 0);
+-        ggml_tensor * tgt = ggml_new_tensor_2d(ctx0, GGML_TYPE_F32,
+-            model.position_embeddings->ne[0], n_pos);
+-        inp = ggml_add(ctx0, inp, ggml_repeat(ctx0, pos_tmp, tgt));
++        const char * broadcast = std::getenv("VOXT_AUDIO_POS_BROADCAST");
++        if (broadcast && std::strcmp(broadcast, "1") == 0 &&
++            ggml_is_contiguous(inp) && ggml_is_contiguous(pos_tmp)) {
++            // One row is a complete chunk. The same position row applies to every chunk.
++            const int64_t d_model = inp->ne[0];
++            const int64_t chunk_elements = d_model * tokens_per_chunk;
++            ggml_tensor * chunks = ggml_reshape_2d(ctx0, inp, chunk_elements, n_chunks);
++            ggml_tensor * pos_row = ggml_reshape_1d(ctx0, pos_tmp, chunk_elements);
++            ggml_tensor * sum = ggml_add(ctx0, chunks, pos_row);
++            cb(sum, "voxt_pos_broadcast_add", -1);
++            inp = ggml_reshape_2d(ctx0, sum, d_model, n_pos);
++        } else {
++            ggml_tensor * repeated = ggml_repeat(ctx0, pos_tmp, inp);
++            cb(repeated, "voxt_pos_repeat", -1);
++            inp = ggml_add(ctx0, inp, repeated);
++        }
+     }
+
+     ggml_tensor * cur = build_vit(inp, n_pos,
+--- a/tools/mtmd/mtmd.h
++++ b/tools/mtmd/mtmd.h
+@@ -384,6 +384,40 @@ MTMD_API int32_t mtmd_batch_add_chunk(mtmd_batch * batch, const mtmd_input_chunk
+ // returns 0 on success
+ // returns 1 on generic error
+ MTMD_API int32_t mtmd_batch_encode(mtmd_batch * batch);
++
++// Give a Qwen3-ASR audio chunk a stable identity derived from its actual
++// normalized graph input. Call before server prompt-prefix matching.
++MTMD_API bool mtmd_identify_asr_window(mtmd_context * ctx, mtmd_input_chunk * chunk);
++
++// Session-owned Qwen3-ASR mel history; provide a complete lazy audio source.
++struct mtmd_asr_mel_cache;
++struct mtmd_asr_mel_result {
++    size_t reused_frames;
++    size_t computed_frames;
++    bool verified;
++    bool mismatch;
++};
++MTMD_API struct mtmd_asr_mel_cache * mtmd_asr_mel_cache_init(void);
++MTMD_API void mtmd_asr_mel_cache_free(struct mtmd_asr_mel_cache * cache);
++MTMD_API bool mtmd_asr_prepare_mel(mtmd_context * ctx, mtmd_input_chunk * chunk, struct mtmd_asr_mel_cache * cache,
++                                  bool verify, struct mtmd_asr_mel_result * result);
++
++// Per-slot Qwen3-ASR cumulative previews. Advance once per new request in the
++// same recording. Profile mode compares the same inputs but still runs the graph.
++struct mtmd_asr_cache;
++struct mtmd_asr_cache_result {
++    bool compared;
++    bool eligible;
++    bool reused;
++    uint32_t n_tokens;
++    int64_t eligible_us;
++};
++MTMD_API struct mtmd_asr_cache * mtmd_asr_cache_init(mtmd_context * ctx);
++MTMD_API void mtmd_asr_cache_free(struct mtmd_asr_cache * cache);
++MTMD_API void mtmd_asr_cache_advance(struct mtmd_asr_cache * cache);
++MTMD_API void mtmd_asr_cache_retain(struct mtmd_asr_cache * cache, const mtmd_input_chunk * chunk);
++MTMD_API int32_t mtmd_batch_encode_asr_cached(mtmd_batch * batch, struct mtmd_asr_cache * cache,
++                                              bool reuse, struct mtmd_asr_cache_result * result);
+ MTMD_API float * mtmd_batch_get_output_embd(mtmd_batch * batch, const mtmd_input_chunk * chunk);
+
+
+--- a/tools/mtmd/mtmd.cpp
++++ b/tools/mtmd/mtmd.cpp
+@@ -1,9 +1,11 @@
+ #include "mtmd-subcontext.h"
+ #include "models/models.h"
+ #include "mtmd-impl.h"
++#include "hash/hash.h"
+ #include "mtmd.h"
+ #include "mtmd-internal.h"
+ #include "mtmd-audio.h"
++#include "voxt-incremental-mel.h"
+ #include "mtmd-image.h"
+ #include "debug/mtmd-debug.h"
+
+@@ -21,6 +23,7 @@
+ #endif
+
+ #include <algorithm>
++#include <array>
+ #include <cctype>
+ #include <cerrno>
+ #include <cmath>
+@@ -4616,6 +4619,239 @@ static int32_t mtmd_batch_encode_impl(mtmd_batch * batch) {
+     return res;
+ }
+
++struct mtmd_asr_mel_cache {
++    voxt_incremental_mel features;
++    mtmd_context * owner = nullptr;
++    ggml_backend_sched_t scheduler = nullptr;
++    int threads = 0;
++};
++
++mtmd_asr_mel_cache * mtmd_asr_mel_cache_init(void) { return new mtmd_asr_mel_cache; }
++void mtmd_asr_mel_cache_free(mtmd_asr_mel_cache * cache) { delete cache; }
++
++static bool mtmd_asr_prepare_mel_impl(mtmd_context * ctx, mtmd_input_chunk * chunk, mtmd_asr_mel_cache * cache,
++                      bool verify, mtmd_asr_mel_result * result) {
++    *result = {};
++    auto * audio = chunk->tokens_audio.get();
++    if (!ctx->ctx_a || ctx->ctx_a->model.proj_type != PROJECTOR_TYPE_QWEN3A || !ctx->audio_preproc ||
++        !audio || audio->source_idx || audio->track || !audio->source) {
++        return false;
++    }
++    std::lock_guard<std::mutex> lock(ctx->compute_mutex);
++    auto & src = *audio->source;
++    const auto & cfg = ctx->audio_preproc->mel_config;
++    if (!src.needs_compute() || src.samples.size() > 60 * 16000 || !cfg.sched || cfg.sample_rate != 16000) {
++        return false;
++    }
++    if (cache->owner != ctx || cache->scheduler != cfg.sched || cache->threads != cfg.n_threads) {
++        cache->features.reset();
++        cache->owner = ctx;
++        cache->scheduler = cfg.sched;
++        cache->threads = cfg.n_threads;
++    }
++    // A backend can choose a different kernel when the tail graph has fewer frames.
++    // Any scheduler with an unvalidated non-CPU backend always requires exact shadow verification.
++    for (int i = 0; i < ggml_backend_sched_get_n_backends(cfg.sched); ++i) {
++        const auto backend = ggml_backend_sched_get_backend(cfg.sched, i);
++        const auto device = ggml_backend_get_device(backend);
++        if (!device || ggml_backend_dev_type(device) != GGML_BACKEND_DEVICE_TYPE_CPU) {
++            verify = true;
++        }
++    }
++
++    std::vector<mtmd_audio_mel> candidate;
++    if (!cache->features.process(cfg, src.samples.data(), src.samples.size(), candidate) ||
++        candidate.empty() || candidate.size() != src.entries.size()) {
++        return false;
++    }
++    result->reused_frames = cache->features.reused_frames;
++    result->computed_frames = cache->features.calculated_frames;
++    for (size_t i = 0; i < candidate.size(); ++i) {
++        const auto & w = candidate[i];
++        const auto & entry = src.entries[i];
++        if (entry.nx() != w.n_len || entry.ny() != w.n_mel || entry.audio_n_ctx != w.n_ctx ||
++            w.data.size() != static_cast<size_t>(entry.nx()) * entry.ny()) {
++            return false;
++        }
++    }
++    if (verify) {
++        // Keep the original lazy source intact if the reference path throws or fails.
++        auto reference = src;
++        if (!ctx->audio_preproc->compute(reference)) {
++            return false;
++        }
++        src = std::move(reference);
++        result->verified = true;
++        if (src.entries.size() != candidate.size()) {
++            result->mismatch = true;
++            return false;
++        }
++        for (size_t i = 0; i < candidate.size(); ++i) {
++            const auto & ref = src.entries[i].get_ro_buf();
++            const auto & test = candidate[i].data;
++            if (src.entries[i].nx() != candidate[i].n_len || src.entries[i].ny() != candidate[i].n_mel ||
++                src.entries[i].audio_n_ctx != candidate[i].n_ctx || ref.size() != test.size() ||
++                std::memcmp(ref.data(), test.data(), ref.size() * sizeof(float))) {
++                result->mismatch = true;
++                return false; // Downstream consumers already have the authoritative full result.
++            }
++        }
++        return true;
++    }
++    // Build the replacement before committing changes to the lazy source.
++    auto entries = src.entries;
++    for (size_t i = 0; i < candidate.size(); ++i) {
++        entries[i].cpy_buf(candidate[i].data);
++    }
++    src.entries.swap(entries);
++    std::vector<float>().swap(src.samples);
++    return true;
++}
++
++
++bool mtmd_asr_prepare_mel(mtmd_context * ctx, mtmd_input_chunk * chunk, mtmd_asr_mel_cache * cache,
++                          bool verify, mtmd_asr_mel_result * result) {
++    try {
++        return mtmd_asr_prepare_mel_impl(ctx, chunk, cache, verify, result);
++    } catch (const std::exception & e) {
++        LOG_WRN("%s: incremental frontend fallback: %s\n", __func__, e.what());
++        return false;
++    }
++}
++
++bool mtmd_identify_asr_window(mtmd_context * ctx, mtmd_input_chunk * chunk) {
++    auto * audio = chunk->tokens_audio.get();
++    if (!ctx->ctx_a || ctx->ctx_a->model.proj_type != PROJECTOR_TYPE_QWEN3A ||
++            !audio || !audio->source || audio->track || audio->batch_f32.entries.size() != 1) {
++        return false;
++    }
++    std::lock_guard<std::mutex> lock(ctx->compute_mutex);
++    if (!ctx->audio_preproc->compute(*audio->source) || audio->source_idx >= audio->source->entries.size()) {
++        return false;
++    }
++    const auto & image = audio->source->entries[audio->source_idx];
++    const auto & mel = image.get_ro_buf();
++    if (mel.empty()) {
++        return false;
++    }
++    audio->id = "voxt-qwen3asr:" + std::to_string(image.nx()) + ":" + std::to_string(image.ny()) +
++                ":" + std::to_string(audio->n_tokens) + ":" + hash_sha256_hex(mel.data(), mel.size() * sizeof(float));
++    return true;
++}
++
++// The exact graph input is the normalized mel window. Every append can change
++// the whole-utterance log-mel floor and the last reflected STFT frames.
++struct mtmd_asr_cache {
++    struct window {
++        uint64_t generation = 0;
++        int nx = 0, ny = 0;
++        uint32_t n_tokens = 0;
++        std::vector<float> mel, embeddings;
++    };
++
++    mtmd_context * ctx;
++    uint64_t generation = 1;
++    // At most 16 MiB of retained mel and embeddings, for the first 64 seconds.
++    std::array<window, 8> windows{};
++    explicit mtmd_asr_cache(mtmd_context * ctx) : ctx(ctx) {}
++};
++
++mtmd_asr_cache * mtmd_asr_cache_init(mtmd_context * ctx) {
++    return new mtmd_asr_cache(ctx);
++}
++
++void mtmd_asr_cache_free(mtmd_asr_cache * cache) {
++    delete cache;
++}
++
++void mtmd_asr_cache_advance(mtmd_asr_cache * cache) {
++    ++cache->generation;
++}
++
++static bool mtmd_asr_window_matches(const mtmd_asr_cache & cache, const mtmd_asr_cache::window & saved,
++                                    const mtmd_audio_tokens & audio, const mtmd_image_f32 & image) {
++    const auto & mel = image.get_ro_buf();
++    return !mel.empty() && saved.generation + 1 == cache.generation && saved.n_tokens == audio.n_tokens &&
++           saved.nx == image.nx() && saved.ny == image.ny() && saved.mel.size() == mel.size() &&
++           std::memcmp(saved.mel.data(), mel.data(), mel.size() * sizeof(float)) == 0;
++}
++
++void mtmd_asr_cache_retain(mtmd_asr_cache * cache, const mtmd_input_chunk * chunk) {
++    const auto * audio = chunk->tokens_audio.get();
++    if (!audio || !audio->source || audio->source_idx >= cache->windows.size() ||
++            audio->source_idx >= audio->source->entries.size()) {
++        return;
++    }
++    auto & saved = cache->windows[audio->source_idx];
++    if (mtmd_asr_window_matches(*cache, saved, *audio, audio->source->entries[audio->source_idx])) {
++        saved.generation = cache->generation;
++    }
++}
++
++int32_t mtmd_batch_encode_asr_cached(mtmd_batch * batch, mtmd_asr_cache * cache, bool reuse,
++                                    mtmd_asr_cache_result * result) {
++    *result = {};
++    auto * ctx = batch->ctx;
++    if (!cache || cache->ctx != ctx || batch->entries.size() != 1 || !ctx->ctx_a ||
++            ctx->ctx_a->model.proj_type != PROJECTOR_TYPE_QWEN3A) {
++        return mtmd_batch_encode(batch);
++    }
++    const auto * audio = batch->entries[0]->tokens_audio.get();
++    if (!audio || audio->track || !audio->source || audio->batch_f32.entries.size() != 1) {
++        return mtmd_batch_encode(batch);
++    }
++    result->compared = true;
++    result->n_tokens = audio->n_tokens;
++    if (audio->source_idx >= cache->windows.size()) {
++        return mtmd_batch_encode(batch);
++    }
++    std::lock_guard<std::mutex> lock(ctx->compute_mutex);
++    try {
++        mtmd_image_f32_batch prepared;
++        if (!mtmd_audio_batch_prepare(ctx, audio->batch_f32, audio->source.get(), audio->source_idx, prepared)) {
++            return 1;
++        }
++        ctx->gen_ref = {};
++        const auto & image = prepared.entries[0];
++        const auto & mel = image.get_ro_buf();
++        const size_t n_output = (size_t) audio->n_tokens * ctx->n_embd_out();
++        auto & saved = cache->windows[audio->source_idx];
++        result->eligible = mtmd_asr_window_matches(*cache, saved, *audio, image);
++        if (reuse && result->eligible && saved.embeddings.size() == n_output) {
++            batch->output_embd = saved.embeddings;
++            saved.generation = cache->generation;
++            result->reused = true;
++            return 0;
++        }
++
++        batch->output_embd.resize(n_output);
++        const int64_t start_us = result->eligible ? ggml_time_us() : 0;
++        if (!ctx->ctx_a->encode_batch(ctx->n_threads, &prepared, batch->output_embd)) {
++            return 1;
++        }
++        if (result->eligible) {
++            result->eligible_us = ggml_time_us() - start_us;
++        }
++        const size_t max_floats = 2 * 1024 * 1024 / sizeof(float);
++        if (mel.size() + n_output <= max_floats) {
++            mtmd_asr_cache::window next;
++            next.generation = cache->generation;
++            next.n_tokens = audio->n_tokens;
++            next.nx = image.nx();
++            next.ny = image.ny();
++            next.mel = mel;
++            if (reuse) {
++                next.embeddings = batch->output_embd;
++            }
++            saved = std::move(next);
++        }
++        return 0;
++    } catch (const std::exception & e) {
++        LOG_ERR("%s: error: %s\n", __func__, e.what());
++        return 1;
++    }
++}
++
+ int32_t mtmd_batch_encode(mtmd_batch * batch) {
+     std::lock_guard<std::mutex> lock(batch->ctx->compute_mutex);
+     try {
+--- /dev/null
++++ b/tools/mtmd/voxt-incremental-mel.h
+@@ -0,0 +1,110 @@
++// Experiment for the Qwen3-ASR frontend at the llama.cpp revision in sources.lock.json.
++// One instance per recording and fixed scheduler/model configuration. Call under the
++// same compute lock as the upstream mel graph. Outputs include all padded windows.
++#pragma once
++#include "mtmd-audio.h"
++#include "mtmd-subcontext.h"
++
++#include <algorithm>
++#include <cmath>
++#include <cstring>
++#include <limits>
++#include <utility>
++
++class voxt_incremental_mel {
++public:
++    struct peak {
++        float value = -std::numeric_limits<float>::infinity();
++        size_t frame = 0, band = 0;
++
++        void observe(float v, size_t t, size_t m) {
++            if (v > value || (v == value && (t < frame || (t == frame && m < band)))) {
++                value = v;
++                frame = t;
++                band = m;
++            }
++        }
++    };
++    peak current_peak;
++    size_t reused_frames = 0;
++    size_t calculated_frames = 0;
++
++    // Unpadded log10-mel values; the harness can inspect or export these out of band.
++    const std::vector<std::vector<float>> & raw_bands() const { return raw; }
++
++    void reset() { *this = voxt_incremental_mel{}; }
++
++    bool process(const mtmd_audio_mel_config & cfg, const float * pcm, size_t n,
++                 std::vector<mtmd_audio_mel> & output) {
++        constexpr size_t fft = 400, pad = 200, hop = 160, bands = 128;
++        if (!n || !pcm || !cfg.cache || !cfg.sched || cfg.n_fft_bins != 201 ||
++                cfg.hop_length != hop || cfg.n_mel != bands || cfg.hann_window_size != fft) {
++            return false;
++        }
++        if (n < previous_pcm.size() || (!previous_pcm.empty() &&
++                std::memcmp(pcm, previous_pcm.data(), previous_pcm.size() * sizeof(float)) != 0)) {
++            reset();
++        }
++
++        const size_t frames = n / hop + 1;
++        // Center t*hop reads [center-pad, center+pad). A left reflection
++        // reads pcm[pad] for the first frame, which exists only when n > pad.
++        const size_t stable = n > pad ? (n - pad) / hop + 1 : 0;
++        reused_frames = stable_frames;
++        calculated_frames = frames - reused_frames;
++        const size_t n_new = calculated_frames;
++        std::vector<float> padded((n_new - 1) * hop + fft);
++        for (size_t j = 0; j < padded.size(); ++j) {
++            const int64_t i = static_cast<int64_t>(reused_frames * hop + j) - static_cast<int64_t>(pad);
++            const int64_t index = i < 0 ? -i : (i >= static_cast<int64_t>(n) ? 2 * static_cast<int64_t>(n) - 2 - i : i);
++            padded[j] = index >= 0 && index < static_cast<int64_t>(n) ? pcm[index] : 0.0f;
++        }
++        std::vector<float> tail(n_new * bands);
++        if (!mtmd_audio_log_mel(cfg, padded.data(), cfg.cache->hann_window.data(), n_new, tail.data())) {
++            return false;
++        }
++
++        // A peak from the previous provisional tail must be allowed to decrease.
++        // Only frames to the left of both reflection boundaries enter stable_peak.
++        peak stable_next = stable_peak;
++        current_peak = stable_peak;
++        if (raw.empty()) { raw.resize(bands); }
++        for (size_t m = 0; m < bands; ++m) {
++            auto & row = raw[m];
++            row.resize(frames);
++            for (size_t t = reused_frames; t < frames; ++t) {
++                const float v = tail[m * n_new + t - reused_frames];
++                row[t] = v;
++                current_peak.observe(v, t, m);
++                if (t < stable) { stable_next.observe(v, t, m); }
++            }
++        }
++        stable_frames = stable;
++        stable_peak = stable_next;
++        previous_pcm.insert(previous_pcm.end(), pcm + previous_pcm.size(), pcm + n);
++
++        const double floor = static_cast<double>(current_peak.value) - 8.0;
++        output.clear();
++        for (size_t off = 0; off < frames; off += 800) {
++            const size_t used = std::min<size_t>(800, frames - off);
++            const size_t width = (used + 99) / 100 * 100;
++            mtmd_audio_mel win{};
++            win.n_mel = bands;
++            win.n_len = width;
++            win.n_len_org = used;
++            win.data.assign(bands * width, 0.0f);
++            for (size_t m = 0; m < bands; ++m) {
++                for (size_t t = 0; t < used; ++t) {
++                    win.data[m * width + t] = (std::max(static_cast<double>(raw[m][off + t]), floor) + 4.0) / 4.0;
++                }
++            }
++            output.push_back(std::move(win));
++        }
++        return true;
++    }
++private:
++    std::vector<float> previous_pcm;
++    std::vector<std::vector<float>> raw;
++    size_t stable_frames = 0;
++    peak stable_peak;
++};

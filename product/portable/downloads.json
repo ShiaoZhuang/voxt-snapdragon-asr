@@ -1,0 +1,60 @@
+{
+  "models": [
+    {
+      "path": "models/target.gguf",
+      "size": 2165034944,
+      "sha256": "58e22d0532d4eacaf034cfac17a6fed159f37c41390c710186783be439d1fc57",
+      "url": "https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF/resolve/36a678687ba7d07a74ca70ccb0e36902e005fb80/Qwen3-ASR-1.7B-Q8_0.gguf?download=true",
+      "parts": [
+        {
+          "path": "target.gguf.part1",
+          "size": 805306368,
+          "sha256": "baac32fc6dd5fbbc0150f901b3d570c68c4386b8a2d209b429f82cf423dc6f93",
+          "url": "https://github.com/ShiaoZhuang/voxt-snapdragon-asr/releases/download/veri-1/target.gguf.part1"
+        },
+        {
+          "path": "target.gguf.part2",
+          "size": 805306368,
+          "sha256": "a00e690542fbfdc9b59d542f8ff4c048d1bdc08c0a1d8820a95178bf26514a52",
+          "url": "https://github.com/ShiaoZhuang/voxt-snapdragon-asr/releases/download/veri-1/target.gguf.part2"
+        },
+        {
+          "path": "target.gguf.part3",
+          "size": 554422208,
+          "sha256": "726923bc0c7ddf52fd652a63991fff06a69479c77bd5375acd981a043de8cbc6",
+          "url": "https://github.com/ShiaoZhuang/voxt-snapdragon-asr/releases/download/veri-1/target.gguf.part3"
+        }
+      ]
+    },
+    {
+      "path": "models/mmproj.gguf",
+      "size": 641773920,
+      "sha256": "d4b5d02d6560745e18d74e84b1cceadf6736bc9b923293aebe14eb43a761c513",
+      "url": "https://github.com/ShiaoZhuang/voxt-snapdragon-asr/releases/download/veri-1/mmproj.gguf"
+    },
+    {
+      "path": "models/draft-4.gguf",
+      "size": 235695328,
+      "sha256": "5fe93e2540d1a7a6d1ff7ebda29dab1ba7c06a0050747a6c1eaaa50481fa0077",
+      "url": "https://github.com/ShiaoZhuang/voxt-snapdragon-asr/releases/download/veri-1/draft-4.gguf"
+    }
+  ],
+  "archive": {
+    "path": "geniex-sdk.zip",
+    "size": 95866491,
+    "sha256": "0420541ea042b1d4a784b4a363a05c711cd83f871b1acdc44b3f21f093d20cf4",
+    "url": "https://github.com/qualcomm/GenieX/releases/download/v0.12.0/geniex-sdk-windows-arm64-v0.12.0.zip"
+  },
+  "dsp": [
+    {
+      "path": "backend/libggml-htp.cat",
+      "size": 13538,
+      "sha256": "cbff7cbfa391f0a79c78432572ef926bbbc07c9d6889ddd21e2a4e48ffa3a8e9"
+    },
+    {
+      "path": "backend/libggml-htp-v73.so",
+      "size": 965480,
+      "sha256": "43786e2aa9ebc70cb17a879c1ff821263cb1fc4a673ca08720c7be25a8aa0ddd"
+    }
+  ]
+}

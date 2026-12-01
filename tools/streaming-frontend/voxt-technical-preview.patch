@@ -1,0 +1,126 @@
+diff --git a/Voxt/feature_models.go b/Voxt/feature_models.go
+--- a/Voxt/feature_models.go
++++ b/Voxt/feature_models.go
+@@ -20,7 +20,7 @@
+ 	if state.StreamingCacheMode != "" {
+ 		modes := []string{"off", "basic", "enhanced"}
+ 		selected := slices.Index(modes, state.StreamingCacheMode)
+-		settingRow(c, "tr-streaming-cache", i18n.T("Streaming dual cache"), i18n.T("All modes show live text. Basic reuses matching audio and model state. Enhanced also reuses spectrogram frames. Changes apply to the next recording."), func() {
++		settingRow(c, "tr-streaming-cache", i18n.T("Streaming dual cache"), i18n.T("Basic reuses matching audio encoder and model state. Enhanced also aligns previews to complete audio windows. Changes apply to the next recording."), func() {
+ 			if segmentedFit(c.Key("tr-streaming-cache-mode"), &selected, i18n.T("Off"), i18n.T("Basic"), i18n.T("Enhanced")).Label(i18n.T("Streaming dual cache mode")).Changed() {
+ 				actions.setStreamingCacheMode(modes[selected])
+ 			}
+diff --git a/Voxt/internal/i18n/locales/zh-Hans/feature.json b/Voxt/internal/i18n/locales/zh-Hans/feature.json
+--- a/Voxt/internal/i18n/locales/zh-Hans/feature.json
++++ b/Voxt/internal/i18n/locales/zh-Hans/feature.json
+@@ -3,7 +3,7 @@
+   "Streaming dual cache mode": "流式双缓存模式",
+   "Basic": "基础",
+   "Enhanced": "增强",
+-  "All modes show live text. Basic reuses matching audio and model state. Enhanced also reuses spectrogram frames. Changes apply to the next recording.": "三档都显示实时文字。基础档复用匹配的音频和模型状态，增强档还会复用频谱帧。下次录音生效。",
++  "Basic reuses matching audio encoder and model state. Enhanced also aligns previews to complete audio windows. Changes apply to the next recording.": "基础档复用匹配的音频编码结果和模型状态。增强档还会在完整音频窗口边界调整预览时机。下次录音生效。",
+   "Add a shortcut": "添加快捷键",
+   "Answer card": "答案卡片",
+   "Automatic uses the recommended speech model and your first language model. With no speech model installed, it uses a remote speech service you set up.": "“自动”使用推荐的语音识别模型和你设置的第一个语言模型。没装语音识别模型时，会用你设置的远程语音识别服务。",
+diff --git a/Voxt/internal/omni/cumulative.go b/Voxt/internal/omni/cumulative.go
+--- a/Voxt/internal/omni/cumulative.go
++++ b/Voxt/internal/omni/cumulative.go
+@@ -74,6 +74,12 @@
+ 	limit := int(tuning.ChunkSeconds*sampleRate) * 2
+ 	language := s.language
+ 	mode := s.req.StreamingCacheMode
++	// Enhanced schedules previews after complete encoder windows. The basic
++	// server mode enables both model caches and computes the full Mel once.
++	backendMode := mode
++	if mode == "enhanced" {
++		backendMode = "basic"
++	}
+ 	lookahead := mode == "enhanced" || (mode == "" && os.Getenv("VOXT_PREVIEW_WINDOW_LOOKAHEAD") == "1")
+ 	for {
+ 		select {
+@@ -116,7 +122,7 @@
+ 			duration := asr.Duration(pcm, sampleRate)
+ 			request := finalRequest{pcm: pcm, language: language, context: s.bias.context,
+ 				maxTokens: s.a.spec.ASR.tokenBudget(duration), layout: s.a.spec.ASR.AudioLayout,
+-				cacheMode: mode, cumulative: &next, preview: !finished}
++				cacheMode: backendMode, cumulative: &next, preview: !finished}
+ 			started := time.Now()
+ 			r, err := transcribe(s.ctx, s.l, request, s.a.rt.cfg.StallTimeout)
+ 			if err == nil && r.previewMeta.Raw == nil {
+diff --git a/Voxt/internal/omni/cumulative_test.go b/Voxt/internal/omni/cumulative_test.go
+--- a/Voxt/internal/omni/cumulative_test.go
++++ b/Voxt/internal/omni/cumulative_test.go
+@@ -287,7 +287,7 @@
+ 	want := [][]byte{pcm[:2*14*sampleRate], pcm[:2*cut], pcm[2*cut : 2*(cut+6*sampleRate)], pcm[2*cut:]}
+ 	for i := range want {
+ 		got, err := base64.StdEncoding.DecodeString(r[i].Audio)
+-		if r[i].Fields["streaming_cache_mode"] != "enhanced" {
++		if r[i].Fields["streaming_cache_mode"] != "basic" {
+ 			t.Fatal("cache mode lost after segment rollover")
+ 		}
+ 		if err != nil || !bytes.Equal(got, want[i]) {
+@@ -334,15 +334,17 @@
+ 				t.Fatalf("%s: got %d requests and %+v", mode, len(rs), events)
+ 			}
+ 			current := rs[len(rs)-2:]
++			wantMode := mode
+ 			wantSamples := 8 * sampleRate
+ 			if mode == "enhanced" {
++				wantMode = "basic"
+ 				wantSamples = 6 * sampleRate
+ 			}
+ 			if current[0].Samples != wantSamples || current[1].Samples != 8*sampleRate+39 {
+ 				t.Fatalf("%s: got %d,%d samples", mode, current[0].Samples, current[1].Samples)
+ 			}
+ 			for step, r := range current {
+-				if r.Fields["streaming_cache_mode"] != mode || r.Fields["preview_session"] != mode || r.Fields["preview_step"] != itoa(step) {
++				if r.Fields["streaming_cache_mode"] != wantMode || r.Fields["preview_session"] != mode || r.Fields["preview_step"] != itoa(step) {
+ 					t.Fatalf("incorrect request fields: %+v", r.Fields)
+ 				}
+ 			}
+diff --git a/Voxt/internal/settings/features.go b/Voxt/internal/settings/features.go
+--- a/Voxt/internal/settings/features.go
++++ b/Voxt/internal/settings/features.go
+@@ -115,6 +115,9 @@
+ 	case "basic", "enhanced":
+ 		return t.StreamingCacheMode
+ 	case "":
++		if os.Getenv("VOXT_SNAPDRAGON_MODELS") != "" {
++			return "enhanced"
++		}
+ 		if os.Getenv("VOXT_EXPERIMENTAL_ENCODER_CACHE") == "1" && os.Getenv("VOXT_EXPERIMENTAL_TARGET_KV") == "1" {
+ 			return "basic"
+ 		}
+diff --git a/Voxt/internal/settings/settings_test.go b/Voxt/internal/settings/settings_test.go
+--- a/Voxt/internal/settings/settings_test.go
++++ b/Voxt/internal/settings/settings_test.go
+@@ -740,6 +740,7 @@
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
++	t.Setenv("VOXT_SNAPDRAGON_MODELS", "")
+ 	t.Setenv("VOXT_EXPERIMENTAL_ENCODER_CACHE", "")
+ 	t.Setenv("VOXT_EXPERIMENTAL_TARGET_KV", "")
+ 	if got := old.Features.Transcribe.EffectiveStreamingCacheMode(); got != "off" {
+@@ -749,6 +750,10 @@
+ 	t.Setenv("VOXT_EXPERIMENTAL_TARGET_KV", "1")
+ 	if got := old.Features.Transcribe.EffectiveStreamingCacheMode(); got != "basic" {
+ 		t.Fatal(got)
++	}
++	t.Setenv("VOXT_SNAPDRAGON_MODELS", t.TempDir())
++	if got := old.Features.Transcribe.EffectiveStreamingCacheMode(); got != "enhanced" {
++		t.Fatalf("Snapdragon default = %q", got)
+ 	}
+ 	for _, mode := range []string{"off", "basic", "enhanced"} {
+ 		old.Features.Transcribe.StreamingCacheMode = mode
+diff --git a/Voxt/docs/settings.md b/Voxt/docs/settings.md
+--- a/Voxt/docs/settings.md
++++ b/Voxt/docs/settings.md
+@@ -215,6 +215,7 @@
+ | `features.transcribe.cleanup` | bool | `true` | | Basic clean-up |
+ | `features.transcribe.structure` | bool | `false` | | Structure |
+ | `features.transcribe.returnFinishes` | bool | `true` | | Return finishes dictation |
++| `features.transcribe.streamingCacheMode` | string | absent | `off`, `basic`, `enhanced`; Snapdragon defaults to Enhanced | Transcribe → Streaming dual cache |
+ | `features.endWord` | string | `""` | a word that ends the recording; `""` = off (streaming speech models only) | Transcribe → End with a word |
+ | `features.translate.target` | string | `""` | a language code; `""` = English, or Chinese when the main language is English | Target language |
+ | `features.translate.cleanup` | bool | `true` | | Basic clean-up |
